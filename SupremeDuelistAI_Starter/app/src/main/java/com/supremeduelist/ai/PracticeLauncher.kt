@@ -189,9 +189,11 @@ internal fun LivePracticeSection() {
             if (!touchConnected) {
                 Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF2B2222)), shape = RoundedCornerShape(14.dp)) {
                     Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("접근성 '액세스가 거부됨' 해결 방법 (갤럭시 1회 설정)", color = Color(0xFFFFB4AB), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                        Text("갤럭시 접근성 '액세스가 거부됨' 해결 순서", color = Color(0xFFFFB4AB), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         Text(
-                            "1. 아래 [앱 정보 열기]를 누른 뒤 오른쪽 위 점 3개(⋮) → '제한된 설정 허용'을 누르세요.\n2. 다시 돌아와 [접근성 설정 열기] → 설치된 앱 → Supreme Duelist AI를 켜세요.",
+                            "1. 먼저 [접근성 설정 열기]에서 Supreme Duelist AI를 한 번 눌러 '거부됨' 창을 띄운 뒤 닫으세요.\n" +
+                                "2. [앱 정보 열기]로 들어가 화면을 맨 위로 올린 뒤, 오른쪽 위 점 3개(⋮) → '제한된 설정 허용'을 누르세요.\n" +
+                                "3. 만약 점 3개(⋮)가 안 보이면 갤럭시 설정 > 보안 및 개인정보 보호 > '보안 위험 자동 차단'이 켜져 있는지 확인해 주세요.",
                             color = Color(0xFFE6C8C5),
                             fontSize = 12.sp
                         )

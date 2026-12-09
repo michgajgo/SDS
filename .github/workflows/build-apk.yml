@@ -31,13 +31,11 @@ jobs:
         with:
           gradle-version: '9.6.0'
       - name: Build debug APK
-        run: gradle -p SupremeDuelistAI_Starter :app:assembleAnalyzerDebug :app:assembleAutopilotDebug --stacktrace
+        run: gradle -p SupremeDuelistAI_Starter :app:assembleDebug --stacktrace
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: supreme-duelist-ai-debug-apk
-          path: |
-            SupremeDuelistAI_Starter/app/build/outputs/apk/analyzer/debug/app-analyzer-debug.apk
-            SupremeDuelistAI_Starter/app/build/outputs/apk/autopilot/debug/app-autopilot-debug.apk
+          path: SupremeDuelistAI_Starter/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14

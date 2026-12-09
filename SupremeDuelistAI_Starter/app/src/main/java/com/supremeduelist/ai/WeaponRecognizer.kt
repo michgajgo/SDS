@@ -88,6 +88,15 @@ object WeaponRecognizer {
         context.assets.open("weapons/$weaponId.png").use { BitmapFactory.decodeStream(it) }
     }.getOrNull()
 
+    fun getShapeClass(context: Context, weaponId: Int): String {
+        val sig = ensureSignatures(context).find { it.weapon.id == weaponId }
+        return sig?.feature?.shapeClass ?: "미분류"
+    }
+
+    fun getAllShapeClasses(context: Context): Map<Int, String> {
+        return ensureSignatures(context).associate { it.weapon.id to it.feature.shapeClass }
+    }
+
     private fun ensureSignatures(context: Context): List<WeaponSignature> {
         signatures?.let { return it }
         val weapons = WeaponRepository.load(context)
