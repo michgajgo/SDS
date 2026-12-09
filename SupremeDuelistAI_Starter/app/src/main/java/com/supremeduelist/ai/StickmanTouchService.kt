@@ -15,7 +15,7 @@ import kotlin.math.hypot
 import kotlin.math.min
 
 object TouchBridge {
-    val notice = MutableStateFlow("게임 화면 배치를 바꾸면 조이스틱을 다시 보정해 주세요.")
+    val notice = MutableStateFlow("선택한 쪽에서 조이스틱 원을 찾으면 자동으로 눌러요.")
     private val _connected = MutableStateFlow(false)
     val connected = _connected.asStateFlow()
 
@@ -58,6 +58,9 @@ class StickmanTouchService : AccessibilityService() {
     private var releaseX=0f
     private var releaseY=0f
     private var targetTime=0L
+    private var targetPad:Pad?=null
+    private var targetAspect=1f
+    private var actionLabel="방향 밀기"
 
     private var activeStroke: GestureDescription.StrokeDescription? = null
     private var curFingerX = 0f
@@ -103,15 +106,20 @@ class StickmanTouchService : AccessibilityService() {
         return dm.widthPixels to dm.heightPixels
     }
 
-    fun updateStickmanTarget(
+    internal fun updateStickmanTarget(
+        pad:Pad,aspect:Float,sideRight:Boolean,motion:String,
         joyX: Float,
         joyY: Float,
         releaseSkillNow: Boolean
     ) {
         if(Looper.myLooper()!=Looper.getMainLooper()) {
-            mainHandler.post { updateStickmanTarget(joyX,joyY,releaseSkillNow) }; return
+            mainHandler.post { updateStickmanTarget(pad,aspect,sideRight,motion,joyX,joyY,releaseSkillNow) }; return
         }
-        if(!LiveArenaState.status.value.autoTouchEnabled) return
+        if(!LiveArenaState.status.value.autoTouchEnabled || pads.right!=sideRight) return
+        val previous=targetPad
+        if(previous!=null && hypot(previous.x-pad.x,previous.y-pad.y)>.04f) { stopStickmanInput();targetPad=null;return }
+        targetPad=pad;targetAspect=aspect;actionLabel=motion
+        if(motion=="위로 밀어 점프 충전")pendingReleaseSkill=false
         targetTime=android.os.SystemClock.elapsedRealtime()
         targetJoyX = joyX.coerceIn(-1f, 1f)
         targetJoyY = joyY.coerceIn(-1f, 1f)
@@ -128,6 +136,7 @@ class StickmanTouchService : AccessibilityService() {
     fun stopStickmanInput() {
         if(Looper.myLooper()!=Looper.getMainLooper()) { mainHandler.post { stopStickmanInput() }; return }
         active = false
+        targetPad=null
         pendingReleaseSkill = false
         if (!gestureInFlight) {
             val prev = activeStroke
@@ -172,45 +181,29 @@ class StickmanTouchService : AccessibilityService() {
         if (!LiveArenaState.status.value.autoTouchEnabled || android.os.SystemClock.elapsedRealtime()-targetTime>350L) { stopStickmanInput(); return }
 
         val (w, h) = currentScreenSize()
-        val (centerX,centerY,radius)=pads.read(w,h).pixels(w,h)
+        val pad=targetPad ?: return
+        if(kotlin.math.abs(w.toFloat()/h/targetAspect-1f)>.055f){
+            TouchBridge.notice.value="화면 비율이 달라 입력 대기 중 · 전체 화면 공유로 시작해 주세요.";stopStickmanInput();return
+        }
 
         val rawX = if(pendingReleaseSkill) releaseX else targetJoyX
         val rawY = if(pendingReleaseSkill) releaseY else targetJoyY
-        val mag = hypot(rawX, rawY)
-        val (nx, ny) = if (mag > 0.05f) {
-            val clampedMag = min(1f, mag)
-            (rawX / mag) * clampedMag to (rawY / mag) * clampedMag
-        } else {
-            0f to 0f
-        }
-
-        val dstX = (centerX + nx * radius).coerceIn(12f, w - 12f)
-        val dstY = (centerY + ny * radius).coerceIn(12f, h - 12f)
 
         val now = System.currentTimeMillis()
         // Android caps a single continuous gesture chain at 60 seconds; refresh cleanly every 12s or on skill release
-        val shouldLift = pendingReleaseSkill || (activeStroke != null && now - holdStartTimeMs > 12_000L)
-        if (pendingReleaseSkill) pendingReleaseSkill = false
+        val plan=thumbSegment(pad,w,h,activeStroke?.let { curFingerX to curFingerY },rawX,rawY,pendingReleaseSkill || now-holdStartTimeMs>12_000L)
+        val shouldLift=plan.lift
+        if (shouldLift) pendingReleaseSkill = false
 
         val prev = activeStroke
         val segmentDurationMs = 64L
 
+        val path=Path().apply { moveTo(plan.fromX,plan.fromY); if(plan.fromX!=plan.toX || plan.fromY!=plan.toY)lineTo(plan.toX,plan.toY) }
+        curFingerX=plan.toX;curFingerY=plan.toY
         val stroke = if (prev == null) {
             holdStartTimeMs = now
-            val path = Path().apply {
-                moveTo(centerX, centerY)
-                lineTo(dstX, dstY)
-            }
-            curFingerX = dstX
-            curFingerY = dstY
             GestureDescription.StrokeDescription(path, 0L, segmentDurationMs, !shouldLift)
         } else {
-            val path = Path().apply {
-                moveTo(curFingerX, curFingerY)
-                lineTo(dstX, dstY)
-            }
-            curFingerX = dstX
-            curFingerY = dstY
             prev.continueStroke(path, 0L, segmentDurationMs, !shouldLift)
         }
 
@@ -221,6 +214,7 @@ class StickmanTouchService : AccessibilityService() {
             GestureDescription.Builder().addStroke(stroke).build(),
             object : GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) {
+                    if(active) TouchBridge.notice.value="중심 ${(pad.x*100).toInt()}%, ${(pad.y*100).toInt()}% · ${if(prev==null) "누름" else actionLabel} 입력 전달됨"
                     gestureInFlight = false
                     if (active) {
                         // Brief 45ms pause after lifting for a weapon skill release before pressing again

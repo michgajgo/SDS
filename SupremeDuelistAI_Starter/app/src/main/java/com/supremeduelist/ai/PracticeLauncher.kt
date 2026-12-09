@@ -45,6 +45,7 @@ internal fun LivePracticeSection() {
             val intent = Intent(context, LiveCaptureService::class.java).apply {
                 putExtra(LiveCaptureService.EXTRA_CODE, res.resultCode)
                 putExtra(LiveCaptureService.EXTRA_DATA, res.data)
+                putExtra("autoControl",touchConnected)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)
@@ -54,11 +55,14 @@ internal fun LivePracticeSection() {
         }
     }
 
+    fun captureIntent():Intent {
+        val mgr=context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        return if(Build.VERSION.SDK_INT>=34) mgr.createScreenCaptureIntent(android.media.projection.MediaProjectionConfig.createConfigForDefaultDisplay()) else mgr.createScreenCaptureIntent()
+    }
     val notifLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) {
-        val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        projectionLauncher.launch(mgr.createScreenCaptureIntent())
+        projectionLauncher.launch(captureIntent())
     }
 
     fun requestLiveCapture() {
@@ -67,14 +71,20 @@ internal fun LivePracticeSection() {
         ) {
             notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         } else {
-            val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            projectionLauncher.launch(mgr.createScreenCaptureIntent())
+            projectionLauncher.launch(captureIntent())
         }
     }
 
     Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF1A202B)), shape = RoundedCornerShape(22.dp)) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("실시간 AI 자율 연습실 · V1.5 베타 2", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Text("실시간 AI 자율 연습실 · V1.5 베타 3", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Text("조종할 쪽을 선택하세요. 게임 화면에서 조이스틱을 찾으면 중심을 누르고 방향을 밀어요.",color=Color.White)
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                for(right in listOf(false,true)) FilterChip(selected=padRight==right,onClick={
+                    if(padRight!=right){ TouchBridge.instance?.stopStickmanInput();pads.right=right;padRight=right
+                        TouchBridge.notice.value="선택한 쪽 조이스틱을 찾고 있어요." }
+                },label={Text(if(right) "오른쪽 조이스틱" else "왼쪽 조이스틱")})
+            }
             Text(
                 "경기 시작 전 왼쪽·오른쪽 캐릭터 색깔을 읽어 잠그고, 전투 중 위치가 뒤바뀌어도 색깔로 나와 상대를 구분해요.",
                 color = Color(0xFFB8C2D2),
@@ -172,7 +182,7 @@ internal fun LivePracticeSection() {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (!live.running) {
                     Button(onClick = { requestLiveCapture() }, modifier = Modifier.weight(1f)) {
-                        Text("실시간 화면 인식 시작")
+                        Text(if(touchConnected) "선택한 조이스틱 AI 조종 시작" else "화면 인식만 시작")
                     }
                 } else {
                     Button(
@@ -218,23 +228,13 @@ internal fun LivePracticeSection() {
             }
 
             Text(
-                "AI가 조종할 조이스틱",
+                "조이스틱 입력 상태",
                 color = Color(0xFF9CBFFF),
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium
             )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                for(right in listOf(false,true)) {
-                    FilterChip(selected=padRight==right,onClick={
-                        TouchBridge.instance?.cancelPicker(); LiveArenaState.setAutoTouch(false)
-                        pads.right=right; padRight=right
-                        TouchBridge.notice.value="선택한 쪽의 보정값을 사용해요. 처음이면 게임에서 위치를 지정해 주세요."
-                    },label={Text(if(right) "오른쪽 조이스틱" else "왼쪽 조이스틱")})
-                }
-            }
-            Text("게임을 띄운 상태에서 보정하세요. 전체 화면이면 버튼을 누른 뒤 3.5초 안에 게임으로 돌아가세요. 중심과 테두리를 누르면 시험 이동해요.",color=Color.White,fontSize=13.sp)
-            Button(enabled=touchConnected,onClick={TouchBridge.instance?.startPicker()}){Text("게임에서 직접 보정·시험")}
             Text(padNotice,color=Color(0xFF9CBFFF),fontSize=12.sp)
+            if(!live.running && touchConnected) TextButton(onClick={TouchBridge.instance?.startPicker()}){Text("수동 터치 시험 (선택)")}
             Text(
                 "연속 홀드 조이스틱 + 점프 자동 제어 · 상단 알림의 [즉시 중지]로 언제든 멈춰요.",
                 color = Color(0xFF8792A3),

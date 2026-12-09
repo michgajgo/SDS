@@ -119,6 +119,10 @@ class LiveCaptureService : Service() {
     private var lastAnalyzedAt = 0L
     private var lastWeaponAt = 0L
     private var lastSkillAt = 0L
+    private val detector=HudPad()
+    private val jumpHold=JumpHold()
+    private val padSettings by lazy { PadStore(this) }
+    private var hudPixels=IntArray(0)
     private var myEstimate: WeaponMatch? = null
     private var enemyEstimate: WeaponMatch? = null
     private var seed: Pair<Int, Int>? = null
@@ -155,6 +159,7 @@ class LiveCaptureService : Service() {
 
         startInForeground()
         startProjection(code, data)
+        if(LiveArenaState.status.value.running && intent?.getBooleanExtra("autoControl",false)==true && TouchBridge.instance!=null) LiveArenaState.setAutoTouch(true)
         return START_NOT_STICKY
     }
 
@@ -285,7 +290,16 @@ class LiveCaptureService : Service() {
     }
 
     private fun processLiveFrame(bitmap: Bitmap, now: Long) {
-        val cands = findStickmanCandidates(bitmap).take(12)
+        val w=bitmap.width;val h=bitmap.height
+        if(hudPixels.size!=w*h)hudPixels=IntArray(w*h)
+        bitmap.getPixels(hudPixels,0,w,0,0,w,h)
+        val right=padSettings.right
+        val pad=detector.detect(hudPixels,w,h,right)
+        if(pad==null && LiveArenaState.status.value.autoTouchEnabled){
+            jumpHold.reset();TouchBridge.instance?.stopStickmanInput()
+            LiveArenaState.update { it.copy(myPos=null,enemyPos=null,decision=null,statusNote="${if(right) "오른쪽" else "왼쪽"} 조이스틱 탐색 중 · 입력 대기") };return
+        }
+        val cands = findStickmanCandidates(bitmap).filter { c -> pad==null || minOf(hypot((c.point.x-pad.x)*w,(c.point.y-pad.y)*h),hypot((c.point.x-(1f-pad.x))*w,(c.point.y-pad.y)*h))>pad.r*minOf(w,h)*1.15f }.take(12)
         var state = LiveArenaState.status.value
         val weapons = WeaponRepository.load(this)
 
@@ -302,10 +316,7 @@ class LiveCaptureService : Service() {
             val old = seed
             seedCount = if (old != null && shadeDistance(old.first,pair.first)<.18f && shadeDistance(old.second,pair.second)<.18f) seedCount+1 else 1
             seed = pair
-            if (seedCount < 3 || shadeDistance(pair.first,pair.second)<.18f) {
-                TouchBridge.instance?.stopStickmanInput()
-                return
-            }
+            if (seedCount >= 3 && shadeDistance(pair.first,pair.second)>=.18f) {
             myColor = if (state.startSideRight) rightCand.rgb else leftCand.rgb
             enemyColor = if (state.startSideRight) leftCand.rgb else rightCand.rgb
             LiveArenaState.update {
@@ -314,6 +325,7 @@ class LiveCaptureService : Service() {
             state = LiveArenaState.status.value
             myWeaponVotes.reset()
             enemyWeaponVotes.reset()
+            }
         }
 
         // 2) Throughout combat: identify player vs enemy by LOCKED BODY COLOR (independent of left/right!)
@@ -376,6 +388,7 @@ class LiveCaptureService : Service() {
                 decision = decision,
                 latencyMs = latency,
                 statusNote = when {
+                    pad==null && it.autoTouchEnabled -> "${if(right) "오른쪽" else "왼쪽"} 조이스틱 탐색 중 · 입력 대기"
                     me != null && enemy != null && myColor != null -> "색깔 잠금 추적 중 (${latency}ms)"
                     me != null || enemy != null -> "1명만 화면에 보임 · 색깔로 구분 중 (${latency}ms)"
                     else -> "스틱맨 탐색 중 (${latency}ms)"
@@ -383,19 +396,24 @@ class LiveCaptureService : Service() {
             )
         }
 
-        if (LiveArenaState.status.value.autoTouchEnabled && me != null && enemy != null) {
+        if (LiveArenaState.status.value.autoTouchEnabled && pad != null) {
+            val uncertain=me==null || enemy==null
+            val charging=jumpHold.update(now,uncertain || decision.shouldJump,me?.point?.y)
             val cooldown = ((myWeapon?.estimatedChargeSec ?: 1.2f)*1000).toLong().coerceIn(450L,15000L)
-            val release = decision.shouldReleaseSkill && now-lastSkillAt >= cooldown
+            val release = !charging && !uncertain && decision.shouldReleaseSkill && now-lastSkillAt >= cooldown
             if(release) lastSkillAt=now
-            val aimX=(enemy.point.x-me.point.x+enVx.coerceIn(-1f,1f)*.08f)*bitmap.width/bitmap.height
-            val aimY=enemy.point.y-me.point.y+enVy.coerceIn(-1f,1f)*.08f
+            val aimX=if(enemy!=null && me!=null) (enemy.point.x-me.point.x+enVx.coerceIn(-1f,1f)*.08f)*w/h else 0f
+            val aimY=if(enemy!=null && me!=null) enemy.point.y-me.point.y+enVy.coerceIn(-1f,1f)*.08f else 0f
             val aimLength=hypot(aimX,aimY).coerceAtLeast(.01f)
             TouchBridge.instance?.updateStickmanTarget(
-                joyX = if(release) aimX/aimLength else decision.joyX,
-                joyY = if(release) aimY/aimLength else decision.joyY,
+                pad=pad, aspect=w.toFloat()/h, sideRight=right,
+                motion=if(charging) "위로 밀어 점프 충전" else if(release) "조준 후 손 떼기" else "방향 밀기",
+                joyX = if(charging) decision.joyX*.22f else if(release) aimX/aimLength else decision.joyX,
+                joyY = if(charging) -1f else if(release) aimY/aimLength else decision.joyY,
                 releaseSkillNow = release
             )
         } else {
+            jumpHold.reset()
             TouchBridge.instance?.stopStickmanInput()
         }
     }
@@ -415,6 +433,7 @@ class LiveCaptureService : Service() {
     }
 
     private fun stopCapture() {
+        detector.clear();jumpHold.reset()
         TouchBridge.instance?.stopStickmanInput()
         seed=null; seedCount=0; weaponRoles=null; lastSkillAt=0
         LiveArenaState.update { it.copy(running = false, autoTouchEnabled = false, myLockedColor=null, enemyLockedColor=null, statusNote = "중지됨") }
