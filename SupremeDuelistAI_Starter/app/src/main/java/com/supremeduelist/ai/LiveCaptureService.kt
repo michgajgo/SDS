@@ -1,0 +1,313 @@
+package com.supremeduelist.ai
+
+import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
+import android.graphics.PixelFormat
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
+import android.media.ImageReader
+import android.media.projection.MediaProjection
+import android.media.projection.MediaProjectionManager
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.os.SystemClock
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlin.math.hypot
+
+data class LiveStatus(
+    val running: Boolean = false,
+    val autoTouchEnabled: Boolean = false,
+    val mySideRight: Boolean = true,
+    val joyCenterX: Float = 0.85f,
+    val joyCenterY: Float = 0.78f,
+    val myPos: CharacterPoint? = null,
+    val enemyPos: CharacterPoint? = null,
+    val decision: AiDecision? = null,
+    val latencyMs: Long = 0L,
+    val myWeaponId: Int? = null,
+    val enemyWeaponId: Int? = null,
+    val statusNote: String = "대기 중"
+)
+
+object LiveArenaState {
+    private val _status = MutableStateFlow(LiveStatus())
+    val status = _status.asStateFlow()
+
+    fun update(transform: (LiveStatus) -> LiveStatus) {
+        _status.value = transform(_status.value)
+    }
+
+    fun setAutoTouch(enabled: Boolean) {
+        _status.value = _status.value.copy(autoTouchEnabled = enabled)
+    }
+
+    fun setWeapons(myId: Int?, enemyId: Int?) {
+        _status.value = _status.value.copy(myWeaponId = myId, enemyWeaponId = enemyId)
+    }
+
+    fun setSideAndJoy(mySideRight: Boolean, joyX: Float, joyY: Float) {
+        _status.value = _status.value.copy(mySideRight = mySideRight, joyCenterX = joyX, joyCenterY = joyY)
+    }
+}
+
+class LiveCaptureService : Service() {
+    companion object {
+        const val ACTION_START = "com.supremeduelist.ai.START_LIVE"
+        const val ACTION_STOP = "com.supremeduelist.ai.STOP_LIVE"
+        const val EXTRA_CODE = "resultCode"
+        const val EXTRA_DATA = "resultData"
+        private const val CHANNEL_ID = "sds_live_capture"
+        private const val NOTIF_ID = 4102
+    }
+
+    private var projection: MediaProjection? = null
+    private var virtualDisplay: VirtualDisplay? = null
+    private var imageReader: ImageReader? = null
+    private var workerThread: HandlerThread? = null
+    private var workerHandler: Handler? = null
+    private var lastAnalyzedAt = 0L
+    private var prevMe: CharacterPoint? = null
+    private var prevEnemy: CharacterPoint? = null
+    private var prevTime = 0L
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopCapture()
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        val code = intent?.getIntExtra(EXTRA_CODE, Activity.RESULT_CANCELED) ?: Activity.RESULT_CANCELED
+        val data: Intent? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent?.getParcelableExtra(EXTRA_DATA, Intent::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent?.getParcelableExtra(EXTRA_DATA)
+        }
+
+        if (code != Activity.RESULT_OK || data == null) {
+            LiveArenaState.update { it.copy(running = false, autoTouchEnabled = false, statusNote = "화면 공유 권한이 필요해요.") }
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        startInForeground()
+        startProjection(code, data)
+        return START_NOT_STICKY
+    }
+
+    private fun startInForeground() {
+        val nm = getSystemService(NotificationManager::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "실시간 AI 연습 인식", NotificationManager.IMPORTANCE_LOW)
+            )
+        }
+        val stopIntent = Intent(this, LiveCaptureService::class.java).apply { action = ACTION_STOP }
+        val stopPending = PendingIntent.getService(
+            this, 1, stopIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val openIntent = Intent(this, MainActivity::class.java)
+        val openPending = PendingIntent.getActivity(
+            this, 2, openIntent, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, CHANNEL_ID)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+        val notif = builder
+            .setContentTitle("Supreme Duelist AI 실행 중")
+            .setContentText("실시간 화면 인식 · 알림에서 즉시 중지할 수 있어요.")
+            .setSmallIcon(android.R.drawable.ic_media_play)
+            .setContentIntent(openPending)
+            .addAction(Notification.Action.Builder(null, "즉시 중지", stopPending).build())
+            .setOngoing(true)
+            .build()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+        } else {
+            startForeground(NOTIF_ID, notif)
+        }
+    }
+
+    private fun startProjection(code: Int, data: Intent) {
+        stopCapture()
+        val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        val proj = mgr.getMediaProjection(code, data) ?: run {
+            LiveArenaState.update { it.copy(running = false, statusNote = "화면 공유를 시작하지 못했어요.") }
+            stopSelf()
+            return
+        }
+        projection = proj
+
+        val dm = resources.displayMetrics
+        val scale = minOf(1f, 384f / maxOf(dm.widthPixels, dm.heightPixels))
+        val capW = (dm.widthPixels * scale).toInt().coerceAtLeast(160)
+        val capH = (dm.heightPixels * scale).toInt().coerceAtLeast(160)
+
+        val thread = HandlerThread("sds-live-vision").apply { start() }
+        val handler = Handler(thread.looper)
+        workerThread = thread
+        workerHandler = handler
+
+        proj.registerCallback(object : MediaProjection.Callback() {
+            override fun onStop() {
+                stopCapture()
+                stopSelf()
+            }
+        }, handler)
+
+        val reader = ImageReader.newInstance(capW, capH, PixelFormat.RGBA_8888, 2)
+        imageReader = reader
+        reader.setOnImageAvailableListener({ r ->
+            val img = r.acquireLatestImage() ?: return@setOnImageAvailableListener
+            try {
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastAnalyzedAt < 160L) return@setOnImageAvailableListener
+                lastAnalyzedAt = now
+
+                val plane = img.planes[0]
+                val rowStride = plane.rowStride
+                val pixelStride = plane.pixelStride
+                val rowPadding = rowStride - pixelStride * capW
+                val bmp = Bitmap.createBitmap(capW + rowPadding / pixelStride, capH, Bitmap.Config.ARGB_8888)
+                bmp.copyPixelsFromBuffer(plane.buffer)
+                val cropped = if (bmp.width != capW) {
+                    Bitmap.createBitmap(bmp, 0, 0, capW, capH).also { bmp.recycle() }
+                } else bmp
+
+                processLiveFrame(cropped, now)
+                cropped.recycle()
+            } finally {
+                img.close()
+            }
+        }, handler)
+
+        virtualDisplay = proj.createVirtualDisplay(
+            "sds-live-display",
+            capW,
+            capH,
+            dm.densityDpi,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+            reader.surface,
+            null,
+            handler
+        )
+        LiveArenaState.update { it.copy(running = true, statusNote = "실시간 화면 인식 중") }
+    }
+
+    private fun processLiveFrame(bitmap: Bitmap, now: Long) {
+        val cands = findStickmanCandidates(bitmap).take(12)
+        val state = LiveArenaState.status.value
+        val weapons = WeaponRepository.load(this)
+        val myWeapon = weapons.find { it.id == state.myWeaponId }
+        val enemyWeapon = weapons.find { it.id == state.enemyWeaponId }
+
+        val topPair = pickTwoStickmen(cands)
+        val (me, enemy) = if (topPair == null) {
+            null to null
+        } else {
+            val (a, b) = topPair
+            if (prevMe != null && prevEnemy != null) {
+                val stayDist = hypot(a.x - prevMe!!.x, a.y - prevMe!!.y) + hypot(b.x - prevEnemy!!.x, b.y - prevEnemy!!.y)
+                val swapDist = hypot(b.x - prevMe!!.x, b.y - prevMe!!.y) + hypot(a.x - prevEnemy!!.x, a.y - prevEnemy!!.y)
+                if (swapDist + 0.04f < stayDist) b to a else a to b
+            } else {
+                // Initial assignment by configured side (right vs left)
+                if (state.mySideRight) {
+                    if (a.x >= b.x) a to b else b to a
+                } else {
+                    if (a.x <= b.x) a to b else b to a
+                }
+            }
+        }
+
+        val dtSec = ((now - prevTime).coerceAtLeast(100L)) / 1000f
+        val myVx = if (me != null && prevMe != null) (me.x - prevMe!!.x) / dtSec else 0f
+        val myVy = if (me != null && prevMe != null) (me.y - prevMe!!.y) / dtSec else 0f
+        val enVx = if (enemy != null && prevEnemy != null) (enemy.x - prevEnemy!!.x) / dtSec else 0f
+        val enVy = if (enemy != null && prevEnemy != null) (enemy.y - prevEnemy!!.y) / dtSec else 0f
+
+        if (me != null) prevMe = me
+        if (enemy != null) prevEnemy = enemy
+        prevTime = now
+
+        val decision = AiDecisionEngine.decide(
+            CombatSnapshot(
+                myPos = me,
+                enemyPos = enemy,
+                myVelocityX = myVx,
+                myVelocityY = myVy,
+                enemyVelocityX = enVx,
+                enemyVelocityY = enVy,
+                myWeapon = myWeapon,
+                enemyWeapon = enemyWeapon
+            )
+        )
+
+        val latency = SystemClock.elapsedRealtime() - now
+        LiveArenaState.update {
+            it.copy(
+                myPos = me,
+                enemyPos = enemy,
+                decision = decision,
+                latencyMs = latency,
+                statusNote = if (me != null && enemy != null) "스틱맨 2명 실시간 추적 중 (${latency}ms)" else "스틱맨 후보 탐색 중 (${latency}ms)"
+            )
+        }
+
+        if (state.autoTouchEnabled && me != null && enemy != null && (decision.joyX != 0f || decision.joyY != 0f)) {
+            TouchBridge.instance?.dragJoystick(
+                centerXNorm = state.joyCenterX,
+                centerYNorm = state.joyCenterY,
+                radiusPx = 95f,
+                joyX = decision.joyX,
+                joyY = decision.joyY,
+                durationMs = 120L
+            )
+        }
+    }
+
+    private fun pickTwoStickmen(cands: List<StickmanCandidate>): Pair<CharacterPoint, CharacterPoint>? {
+        val strong = cands.filter { it.quality >= 3.1f }
+        val first = strong.firstOrNull() ?: return null
+        val second = strong.firstOrNull { hypot(it.point.x - first.point.x, it.point.y - first.point.y) >= 0.08f } ?: return null
+        return first.point to second.point
+    }
+
+    private fun stopCapture() {
+        LiveArenaState.update { it.copy(running = false, autoTouchEnabled = false, statusNote = "중지됨") }
+        virtualDisplay?.release()
+        virtualDisplay = null
+        imageReader?.close()
+        imageReader = null
+        projection?.stop()
+        projection = null
+        workerThread?.quitSafely()
+        workerThread = null
+        workerHandler = null
+        prevMe = null
+        prevEnemy = null
+    }
+
+    override fun onDestroy() {
+        stopCapture()
+        super.onDestroy()
+    }
+}
