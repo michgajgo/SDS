@@ -59,7 +59,7 @@ private fun MotionLabApp() {
             OutlinedButton(onClick = { catalogOpen = true }) { Text("무기 도감 열기") }
             if (catalogOpen) WeaponCatalog { catalogOpen = false }
             Text("Motion Lab", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-            Text("V0.3 · 조작 UI 제외 및 위치 연속성 개선", color = Color(0xFFB8C2D2))
+            Text("V0.5 · 가림 대응과 프레임 검토", color = Color(0xFFB8C2D2))
             Panel("01  영상 불러오기", "게임이 끝난 뒤 저장한 녹화 영상을 선택하세요.") {
                 Button(onClick = { picker.launch(arrayOf("video/*")) }, modifier = Modifier.fillMaxWidth(), enabled = !loading) { Text("기기에서 영상 선택") }
                 if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -83,25 +83,13 @@ private fun MotionLabApp() {
                 }
             }
             result?.let { data ->
-                val cyanHits = data.frames.count { it.cyan != null }
-                val yellowHits = data.frames.count { it.yellow != null }
-                Panel("03  분석 결과", data.frames.size.toString() + "개 프레임 추출 · 약 1초 간격") {
-                    Text("청록색 탐지: " + cyanHits + " / " + data.frames.size + "    노란색 탐지: " + yellowHits + " / " + data.frames.size, color = Color.White)
-                    Text("V0.3은 오른쪽 아래 가상 조이스틱 영역을 제외하고, 직전 프레임의 위치를 참고해 후보를 선택합니다. 색상 기반 추정이므로 오인식이 남을 수 있습니다.", color = Color(0xFFB8C2D2), fontSize = 12.sp)
-                    data.frames.take(12).forEach { frame ->
-                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Text((frame.timeMs / 1000).toString() + "초", color = Color(0xFF9CBFFF), fontWeight = FontWeight.Bold)
-                            Image(frame.bitmap.asImageBitmap(), "추출 프레임", Modifier.fillMaxWidth().heightIn(max = 190.dp))
-                            Text(
-                                "청록: " + (frame.cyan?.let { "x " + (it.x * 100).toInt() + "%, y " + (it.y * 100).toInt() + "%" } ?: "미탐지") +
-                                "   노랑: " + (frame.yellow?.let { "x " + (it.x * 100).toInt() + "%, y " + (it.y * 100).toInt() + "%" } ?: "미탐지"),
-                                color = Color(0xFFB8C2D2), fontSize = 11.sp
-                            )
-                        }
+                val selected = uriState
+                if (selected != null) key(selected, data) {
+                    Panel("03  프레임 검토", "약 1초 간격으로 최대 처음 3분을 분석해요.") {
+                        MotionReview(data.frames, selected)
                     }
                 }
             }
-            Panel("04  다음 개발 단계", "다음에는 캐릭터 윤곽과 실제 이동 궤적을 함께 분석하고, 사용자가 탐지 위치를 보정할 수 있는 기능을 추가합니다.") {}
             Text("현재 버전은 녹화 영상의 사후 분석 전용입니다. 자동 입력 기능은 포함하지 않습니다.", color = Color(0xFF8792A3), fontSize = 11.sp)
         }
     }
