@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -46,6 +47,7 @@ private fun MotionLabApp() {
     var video by remember { mutableStateOf<VideoInfo?>(null) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
 
     val picker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -53,7 +55,7 @@ private fun MotionLabApp() {
         if (uri != null) {
             loading = true
             error = null
-            LaunchedEffect(uri) {
+            scope.launch {
                 try {
                     video = withContext(Dispatchers.IO) { loadVideoInfo(context.contentResolver, uri) }
                 } catch (e: Exception) {
