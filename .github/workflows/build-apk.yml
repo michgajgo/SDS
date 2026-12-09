@@ -62,7 +62,7 @@ jobs:
           script: |
             adb shell settings put system accelerometer_rotation 0
             adb shell settings put system user_rotation 1
-            gradle -p SupremeDuelistAI_Starter :app:connectedDebugAndroidTest
+            gradle -p SupremeDuelistAI_Starter :app:connectedDebugAndroidTest || { adb logcat -d -s MotionEventInjector AccessibilityManagerService AndroidRuntime SDSInput | tail -80; exit 1; }
       - name: Device test report
         if: always() && github.event_name == 'workflow_dispatch' && inputs.device_check
         uses: actions/upload-artifact@v4

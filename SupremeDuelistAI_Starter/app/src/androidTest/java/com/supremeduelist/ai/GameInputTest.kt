@@ -77,7 +77,7 @@ class GameInputTest {
             }
             val e=synchronized(events){events.toList()}
             val downs=e.withIndex().filter {it.value.a==MotionEvent.ACTION_DOWN}
-            val focus=android.os.ParcelFileDescriptor.AutoCloseInputStream(ui.executeShellCommand("dumpsys window | grep mCurrentFocus")).bufferedReader().use {it.readText()}.trim()
+            val focus=android.os.ParcelFileDescriptor.AutoCloseInputStream(ui.executeShellCommand("dumpsys window")).bufferedReader().useLines { lines->lines.firstOrNull {"mCurrentFocus=" in it} }.orEmpty()
             assertTrue("No DOWN (count=${e.size}, screen=$size, $focus, ${TouchBridge.notice.value}, auto=${LiveArenaState.status.value.autoTouchEnabled})", downs.any {hypot(it.value.x-x,it.value.y-y)<6})
             assertTrue("No directional drag",e.any {it.a==MotionEvent.ACTION_MOVE && it.x>x+r*.55f})
             val tap=downs.any { (i,down) ->

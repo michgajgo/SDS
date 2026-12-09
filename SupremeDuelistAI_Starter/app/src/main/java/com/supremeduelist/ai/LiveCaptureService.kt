@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.abs
 import kotlin.math.hypot
+import java.nio.ByteBuffer
 
 data class LiveStatus(
     val running: Boolean = false,
@@ -40,6 +41,8 @@ data class LiveStatus(
     val enemyDetectedWeapon: String? = null,
     val enemyWeaponClass: String? = null,
     val enemyWeaponTop3: String? = null,
+    val observedEquipment:String?=null,
+    val padStatus:String="조이스틱 탐색 대기",
     val decision: AiDecision? = null,
     val latencyMs: Long = 0L,
     val myWeaponId: Int? = null,
@@ -120,8 +123,6 @@ class LiveCaptureService : Service() {
     private var lastWeaponAt = 0L
     private var lastSkillAt = 0L
     private val detector=HudPad()
-    private var padMisses=0
-    private var frameBitmap: Bitmap? = null
     private val jumpHold=JumpHold()
     private val padSettings by lazy { PadStore(this) }
     private var hudPixels=IntArray(0)
@@ -215,7 +216,8 @@ class LiveCaptureService : Service() {
         enemyWeaponVotes.reset()
 
         val dm = resources.displayMetrics
-        val (capW, capH) = analysisSize(dm.widthPixels, dm.heightPixels)
+        val (screenW,screenH)=controlDisplaySize()
+        val (capW, capH) = analysisSize(screenW,screenH)
 
         val thread = HandlerThread("sds-live-vision").apply { start() }
         val handler = Handler(thread.looper)
@@ -227,8 +229,7 @@ class LiveCaptureService : Service() {
                 if (projection === proj) resizeCapture(width, height)
             }
             override fun onStop() {
-                stopCapture()
-                stopSelf()
+                if(projection===proj){stopCapture();stopSelf()}
             }
         }, handler)
 
@@ -242,8 +243,7 @@ class LiveCaptureService : Service() {
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
         if (Build.VERSION.SDK_INT < 34) workerHandler?.post {
-            val dm = resources.displayMetrics
-            resizeCapture(dm.widthPixels, dm.heightPixels)
+            val (w,h)=controlDisplaySize();resizeCapture(w,h)
         }
     }
 
@@ -263,6 +263,8 @@ class LiveCaptureService : Service() {
 
     private fun captureReader(capW: Int, capH: Int, handler: Handler): ImageReader {
         val reader = ImageReader.newInstance(capW, capH, PixelFormat.RGBA_8888, 2)
+        val frame=Bitmap.createBitmap(capW,capH,Bitmap.Config.ARGB_8888)
+        val packed=ByteBuffer.allocateDirect(capW*capH*4)
         reader.setOnImageAvailableListener({ r ->
             if (r !== imageReader) return@setOnImageAvailableListener
             val img = r.acquireLatestImage() ?: return@setOnImageAvailableListener
@@ -272,17 +274,10 @@ class LiveCaptureService : Service() {
                 lastAnalyzedAt = now
 
                 val plane = img.planes[0]
-                val rowStride = plane.rowStride
-                val pixelStride = plane.pixelStride
-                val fullW = rowStride / pixelStride
-                var bmp = frameBitmap
-                if (bmp == null || bmp.width != fullW || bmp.height != capH) { bmp?.recycle(); bmp = Bitmap.createBitmap(fullW, capH, Bitmap.Config.ARGB_8888); frameBitmap = bmp }
-                plane.buffer.rewind()
-                bmp.copyPixelsFromBuffer(plane.buffer)
-                val cropped = if (fullW != capW) Bitmap.createBitmap(bmp, 0, 0, capW, capH) else bmp
-
-                processLiveFrame(cropped, now)
-                if (cropped !== bmp) cropped.recycle()
+                val bytes=packRgba(plane.buffer,capW,capH,plane.rowStride,plane.pixelStride,packed)
+                    ?: return@setOnImageAvailableListener
+                frame.copyPixelsFromBuffer(bytes)
+                processLiveFrame(frame, now)
             } finally {
                 img.close()
             }
@@ -296,15 +291,13 @@ class LiveCaptureService : Service() {
         if(hudPixels.size!=w*h)hudPixels=IntArray(w*h)
         bitmap.getPixels(hudPixels,0,w,0,0,w,h)
         val right=padSettings.right
-        val found=detector.detect(hudPixels,w,h,right)
-        padMisses=if(found==null) padMisses+1 else 0
-        val guessed=found==null && padMisses>=3
-        val pad=found ?: if(guessed) (if(w>=h) Pad(if(right) .875f else .125f,.73f,.13f) else Pad(if(right) .872f else .128f,.555f,.06f)) else null
+        val pad=detector.detect(hudPixels,w,h,right,now)
         if(pad==null && LiveArenaState.status.value.autoTouchEnabled){
             jumpHold.reset();TouchBridge.instance?.stopStickmanInput()
-            LiveArenaState.update { it.copy(myPos=null,enemyPos=null,decision=null,statusNote="${if(right) "오른쪽" else "왼쪽"} 조이스틱 탐색 중") };return
+            LiveArenaState.update { it.copy(myPos=null,enemyPos=null,decision=null,myDetectedWeapon=null,enemyDetectedWeapon=null,
+                observedEquipment=null, padStatus="선택한 쪽에서 원형 조이스틱을 찾는 중",statusNote="조이스틱 탐색 중 · 입력 대기") };return
         }
-        val cands = findStickmanCandidates(bitmap).filter { c -> pad==null || minOf(hypot((c.point.x-pad.x)*w,(c.point.y-pad.y)*h),hypot((c.point.x-(1f-pad.x))*w,(c.point.y-pad.y)*h))>pad.r*minOf(w,h)*1.15f }.take(12)
+        val cands = findStickmanCandidates(bitmap).filter { c -> pad==null || hypot((c.point.x-pad.x)*w,(c.point.y-pad.y)*h)>pad.r*minOf(w,h)*1.15f }.take(12)
         var state = LiveArenaState.status.value
         val weapons = WeaponRepository.load(this)
 
@@ -391,6 +384,7 @@ class LiveCaptureService : Service() {
                 enemyWeaponClass = autoEnemyWeapon?.shapeClass,
                 enemyWeaponTop3 = autoEnemyWeapon?.topCandidates?.joinToString(" · ") { (w, c) -> "${w.nameKo} ${(c * 100).toInt()}%" },
                 decision = decision,
+                padStatus=if(pad==null) "조이스틱 탐색 중" else "${if(right) "오른쪽" else "왼쪽"} 원 확인 · ${if(detector.knobMoved) "화면에서 손잡이 이동 관측" else "손잡이 이동은 아직 미확인"}",
                 latencyMs = latency,
                 statusNote = when {
                     pad==null && it.autoTouchEnabled -> "${if(right) "오른쪽" else "왼쪽"} 조이스틱 탐색 중 · 입력 대기"
@@ -412,9 +406,9 @@ class LiveCaptureService : Service() {
             val aimLength=hypot(aimX,aimY).coerceAtLeast(.01f)
             TouchBridge.instance?.updateStickmanTarget(
                 pad=pad, aspect=w.toFloat()/h, sideRight=right,
-                motion=if(charging) "위로 밀어 점프 충전" else if(release) "조준 후 손 떼기" else "방향 밀기",
-                joyX = if(charging) decision.joyX*.22f else if(release) aimX/aimLength else decision.joyX,
-                joyY = if(charging) -1f else if(release) aimY/aimLength else decision.joyY,
+                motion=if(charging) "위로 밀어 점프 충전" else if(release) "조준 후 가운데 탭" else if(decision.shouldStrike) "상대 쪽으로 밀어 공격" else "방향 밀기",
+                joyX = if(charging) decision.joyX*.45f else if(release || decision.shouldStrike) aimX/aimLength else decision.joyX,
+                joyY = if(charging) -1f else if(release || decision.shouldStrike) aimY/aimLength else decision.joyY,
                 releaseSkillNow = release
             )
         } else {
@@ -438,7 +432,7 @@ class LiveCaptureService : Service() {
     }
 
     private fun stopCapture() {
-        detector.clear();jumpHold.reset();frameBitmap?.recycle();frameBitmap=null
+        detector.clear();jumpHold.reset()
         TouchBridge.instance?.stopStickmanInput()
         seed=null; seedCount=0; weaponRoles=null; lastSkillAt=0
         LiveArenaState.update { it.copy(running = false, autoTouchEnabled = false, myLockedColor=null, enemyLockedColor=null, statusNote = "중지됨") }

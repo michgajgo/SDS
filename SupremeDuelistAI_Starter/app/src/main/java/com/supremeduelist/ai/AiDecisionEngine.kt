@@ -46,7 +46,8 @@ data class AiDecision(
     val joyX: Float,
     val joyY: Float,
     val shouldJump: Boolean = false,
-    val shouldReleaseSkill: Boolean = false
+    val shouldReleaseSkill: Boolean = false,
+    val shouldStrike:Boolean=false
 )
 
 object WeaponRepository {
@@ -164,7 +165,7 @@ object AiDecisionEngine {
         val stuckOnObstacle = distance > desiredMax && abs(s.myVelocityX) < 0.045f && abs(s.myVelocityY) < 0.06f && s.nowMs % 750L < 170L
 
         val (jumpLabel, joyY, shouldJump) = when {
-            dy < -0.07f -> Triple("상승 추격 점프", -0.95f, true)
+            dy < -0.07f && (distance>desiredMax*1.25f || dy<-.16f) -> Triple("상승 추격 점프", -0.95f, true)
             enemyClosingFast && distance < 0.22f -> Triple("돌진 회피 점프", -0.95f, true)
             stuckOnObstacle -> Triple("장애물 넘기 점프", -1.0f, true)
             else -> Triple("지상 교전", -0.12f, false)
@@ -193,7 +194,8 @@ object AiDecisionEngine {
             joyX = joyX,
             joyY = joyY,
             shouldJump = shouldJump,
-            shouldReleaseSkill = shouldReleaseSkill
+            shouldReleaseSkill = shouldReleaseSkill,
+            shouldStrike = inEffectiveRange && !shouldJump
         )
     }
 }

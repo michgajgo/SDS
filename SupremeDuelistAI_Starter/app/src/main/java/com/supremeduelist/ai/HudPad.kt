@@ -9,17 +9,19 @@ internal class HudPad {
     private var yellow=false
     private var lastKey=""
     private var lastScan=0L
+    var knobMoved=false
+        private set
     private var visited=ByteArray(0)
     private var queue=IntArray(0)
-    fun clear(){ last=null;lastScan=0L }
-    fun detect(p:IntArray,w:Int,h:Int,right:Boolean):Pad? {
+    fun clear(){ last=null;lastScan=Long.MIN_VALUE/2;knobMoved=false }
+    fun detect(p:IntArray,w:Int,h:Int,right:Boolean,now:Long=System.nanoTime()/1_000_000):Pad? {
         val key="$w:$h:$right"
         if(key!=lastKey){clear();lastKey=key}
         fun kind(c:Int):Int {
             val r=c shr 16 and 255; val g=c shr 8 and 255; val b=c and 255
             return when {
-                r<28 && g in 95..138 && b in 172..222 && b-g in 56..104 -> 1
-                r in 174..218 && g in 174..218 && abs(r-g)<18 && b<28 -> 2
+                b in 108..255 && r<b*.22f && g in (b*.42f).toInt()..(b*.72f).toInt() -> 1
+                min(r,g)>110 && abs(r-g)<.14f*max(r,g) && b<.22f*min(r,g) -> 2
                 else -> 0
             }
         }
@@ -35,11 +37,23 @@ internal class HudPad {
             }
             return if(support>=12 && edges>=9) support+edges else 0
         }
-        last?.let { val(x,y,r)=it.pixels(w,h); if(ring(x,y,r,yellow)>0) return it }
+        knobMoved=false
+        last?.let {
+            val(x,y,r)=it.pixels(w,h)
+            if(ring(x,y,r,yellow)>0){
+                var sx=0;var sy=0;var n=0
+                val step=if(r>=16)2 else 1
+                for(py in max(0,(y-r).toInt())..min(h-1,(y+r).toInt()) step step)
+                    for(px in max(0,(x-r).toInt())..min(w-1,(x+r).toInt()) step step){
+                        if((px-x)*(px-x)+(py-y)*(py-y)<=r*r && kind(p[py*w+px])==if(yellow)2 else 1){sx+=px;sy+=py;n++}
+                    }
+                knobMoved=n*step*step>r*r*.12f && n>0 && hypot(sx.toFloat()/n-x,sy.toFloat()/n-y)>r*.20f
+                return it
+            }
+        }
         last=null
-        val t=System.currentTimeMillis()
-        if(t-lastScan<350)return null
-        lastScan=t
+        if(now-lastScan<350)return null
+        lastScan=now
         if(visited.size!=w*h){visited=ByteArray(w*h);queue=IntArray(w*h)}else visited.fill(0)
         var score=0; var winner:Pad?=null
         val xa=if(right) w/2 else 0; val xb=if(right) w else w/2
@@ -61,7 +75,14 @@ internal class HudPad {
             for(f in listOf(2.40f,2.55f,2.70f,2.85f)){
                 val r=sqrt(n/Math.PI).toFloat()*f
                 if(r/min(w,h) !in .033f.. .23f) continue
-                val s=ring(cx,cy,r,k==2);if(s>score){score=s;winner=Pad(cx/w,cy/h,r/min(w,h));yellow=k==2}
+                fun offer(bx:Float,by:Float,penalty:Int){
+                    if((bx>=w/2f)!=right)return
+                    val s=ring(bx,by,r,k==2)-penalty
+                    if(s>score){score=s;winner=Pad(bx/w,by/h,r/min(w,h));yellow=k==2;knobMoved=penalty>0}
+                }
+                offer(cx,cy,0)
+                if(score<28) for(frac in floatArrayOf(.5f,.87f)) for(i in 0 until 16 step 2)
+                    offer(cx+cosA[i]*r*frac,cy+sinA[i]*r*frac,3)
             }
         }
         last=winner;return winner
