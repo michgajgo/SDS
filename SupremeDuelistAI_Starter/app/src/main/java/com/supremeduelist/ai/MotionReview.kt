@@ -264,17 +264,17 @@ internal fun MotionReview(
         val myBodyColor = if (meIsFirst) (sampledColorA ?: frame.firstColor) else (sampledColorB ?: frame.secondColor)
         val enemyBodyColor = if (meIsFirst) (sampledColorB ?: frame.secondColor) else (sampledColorA ?: frame.firstColor)
 
-        val autoMyWeapon = remember(frame.timeMs, myPoint, myBodyColor) {
-            WeaponRecognizer.identifyNearCharacter(context, bitmap, myPoint, myBodyColor)
-        }
-        val autoEnemyWeapon = remember(frame.timeMs, enemyPoint, enemyBodyColor) {
-            WeaponRecognizer.identifyNearCharacter(context, bitmap, enemyPoint, enemyBodyColor)
-        }
+        val sightings=remember(bitmap,myPoint,myBodyColor,enemyPoint,enemyBodyColor){WeaponRecognizer.inspect(context,bitmap,
+            myPoint?.let {Actor(it,myBodyColor)},enemyPoint?.let {Actor(it,enemyBodyColor)})}
+        val autoMyWeapon=sightings.firstOrNull {it.grip==Grip.FIRST}?.match
+        val autoEnemyWeapon=sightings.firstOrNull {it.grip==Grip.SECOND}?.match
 
         val myWeapon = weapons.find { it.id == myWeaponId } ?: autoMyWeapon?.weapon
         val enemyWeapon = weapons.find { it.id == enemyWeaponId } ?: autoEnemyWeapon?.weapon
 
         Text("무기 자동 추정 · AI 전술 판단", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        val loose=sightings.filter {it.grip==Grip.SHARED || it.grip==Grip.LOOSE}
+        if(loose.isNotEmpty())Text("소유자 미확인: "+loose.joinToString(" · ") {it.match.weapon.nameKo+if(it.grip==Grip.LOOSE) " (손 밖)" else " (손이 겹침)"},fontSize=12.sp)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
             listOf(
                 Triple("내 추정 무기", autoMyWeapon, myWeapon),
@@ -288,8 +288,8 @@ internal fun MotionReview(
                             Text(title, fontSize = 10.sp, color = Color(0xFF9CBFFF))
                             Text(
                                 when {
-                                    match != null -> "${match.weapon.nameKo} (${(match.confidence * 100).roundToInt()}%)"
-                                    effective != null -> "${effective.nameKo} (수동)"
+                                    effective != null && (if(title=="내 추정 무기")myWeaponId else enemyWeaponId)!=null -> "${effective.nameKo} (수동)"
+                                    match != null -> match.weapon.nameKo
                                     else -> "미확인"
                                 },
                                 fontSize = 12.sp,

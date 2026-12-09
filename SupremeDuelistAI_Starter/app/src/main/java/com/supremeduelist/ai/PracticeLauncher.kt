@@ -77,7 +77,7 @@ internal fun LivePracticeSection() {
 
     Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF1A202B)), shape = RoundedCornerShape(22.dp)) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("실시간 AI 자율 연습실 · V1.5 베타 4", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Text("실시간 AI 자율 연습실 · V1.5 베타 6", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             Text("조종할 쪽을 선택하세요. 게임 화면에서 조이스틱을 찾으면 중심을 누르고 방향을 밀어요.",color=Color.White)
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 for(right in listOf(false,true)) FilterChip(selected=padRight==right,onClick={
@@ -144,6 +144,7 @@ internal fun LivePracticeSection() {
             }
 
             Text("상태: ${live.statusNote}", color = Color(0xFF9CBFFF), fontSize = 13.sp)
+            live.observedEquipment?.let {Text("화면에서 보인 무기: $it · 소유자 미확인",color=Color(0xFFFFCF86),fontSize=13.sp)}
             if (live.myDetectedWeapon != null || live.enemyDetectedWeapon != null) {
                 Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF1F2A24)), shape = RoundedCornerShape(12.dp)) {
                     Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -233,6 +234,7 @@ internal fun LivePracticeSection() {
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium
             )
+            if(live.running)Text(live.padStatus,color=Color.White,fontSize=13.sp)
             Text(padNotice,color=Color(0xFF9CBFFF),fontSize=12.sp)
             if(!live.running && touchConnected) TextButton(onClick={TouchBridge.instance?.startPicker()}){Text("수동 터치 시험 (선택)")}
             Text(

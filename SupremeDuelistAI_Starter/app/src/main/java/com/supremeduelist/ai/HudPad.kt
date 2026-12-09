@@ -21,7 +21,7 @@ internal class HudPad {
             val r=c shr 16 and 255; val g=c shr 8 and 255; val b=c and 255
             return when {
                 b in 108..255 && r<b*.22f && g in (b*.42f).toInt()..(b*.72f).toInt() -> 1
-                min(r,g)>110 && abs(r-g)<.14f*max(r,g) && b<.22f*min(r,g) -> 2
+                r in 170..224 && g in 170..224 && abs(r-g)<18 && b<.13f*min(r,g) -> 2
                 else -> 0
             }
         }

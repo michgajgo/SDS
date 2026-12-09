@@ -128,6 +128,7 @@ class LiveCaptureService : Service() {
     private var hudPixels=IntArray(0)
     private var myEstimate: WeaponMatch? = null
     private var enemyEstimate: WeaponMatch? = null
+    private var unassigned:String?=null
     private var seed: Pair<Int, Int>? = null
     private var seedCount = 0
     private var weaponRoles: Pair<Int?, Int?>? = null
@@ -301,9 +302,9 @@ class LiveCaptureService : Service() {
         var state = LiveArenaState.status.value
         val weapons = WeaponRepository.load(this)
 
-        val topPair = pickTwoStickmen(cands)
         var myColor = state.myLockedColor
         var enemyColor = state.enemyLockedColor
+        val topPair = if(myColor==null || enemyColor==null)combatPair(cands,hudPixels,w,h) else null
 
         // 1) Pre-match / initial color lock: read left & right stickman colors once and lock them!
         if (topPair != null && (myColor == null || enemyColor == null)) {
@@ -329,17 +330,19 @@ class LiveCaptureService : Service() {
         // 2) Throughout combat: identify player vs enemy by LOCKED BODY COLOR (independent of left/right!)
         val roles = myColor to enemyColor
         if (roles != weaponRoles) {
-            myEstimate=null; enemyEstimate=null; prevMe=null; prevEnemy=null
+            myEstimate=null; enemyEstimate=null;unassigned=null; prevMe=null; prevEnemy=null
             myWeaponVotes.reset(); enemyWeaponVotes.reset(); lastWeaponAt=0; weaponRoles=roles
         }
         val me = if(myColor!=null && enemyColor!=null) colorTarget(cands,myColor,enemyColor,prevMe) else null
         val enemy = if(myColor!=null && enemyColor!=null) colorTarget(cands,enemyColor,myColor,prevEnemy) else null
         if (now-lastWeaponAt >= 250L) {
             lastWeaponAt=now
-            val a=WeaponRecognizer.identifyNearCharacter(this,bitmap,me?.point,me?.rgb,enemy?.point)
-            val b=WeaponRecognizer.identifyNearCharacter(this,bitmap,enemy?.point,enemy?.rgb,me?.point)
-            myEstimate=myWeaponVotes.update(a).takeIf { a!=null }
-            enemyEstimate=enemyWeaponVotes.update(b).takeIf { b!=null }
+            val seen=WeaponRecognizer.inspect(this,hudPixels,w,h,me?.let { Actor(it.point,it.rgb) },enemy?.let {Actor(it.point,it.rgb)},pad)
+            myEstimate=myWeaponVotes.update(seen.firstOrNull {it.grip==Grip.FIRST}?.match)
+            enemyEstimate=enemyWeaponVotes.update(seen.firstOrNull {it.grip==Grip.SECOND}?.match)
+            unassigned=seen.filter {it.grip==Grip.SHARED || it.grip==Grip.LOOSE}.take(3).joinToString(" · ") {
+                it.match.weapon.nameKo+if(it.grip==Grip.SHARED) " (손이 겹침)" else " (손 밖)"
+            }.ifEmpty {null}
         }
         val autoMyWeapon=myEstimate.takeIf { me!=null }; val autoEnemyWeapon=enemyEstimate.takeIf { enemy!=null }
 
@@ -379,10 +382,11 @@ class LiveCaptureService : Service() {
                 enemyPos = enemy?.point,
                 myDetectedWeapon = autoMyWeapon?.weapon?.nameKo,
                 myWeaponClass = autoMyWeapon?.shapeClass,
-                myWeaponTop3 = autoMyWeapon?.topCandidates?.joinToString(" · ") { (w, c) -> "${w.nameKo} ${(c * 100).toInt()}%" },
+                myWeaponTop3 = null,
                 enemyDetectedWeapon = autoEnemyWeapon?.weapon?.nameKo,
                 enemyWeaponClass = autoEnemyWeapon?.shapeClass,
-                enemyWeaponTop3 = autoEnemyWeapon?.topCandidates?.joinToString(" · ") { (w, c) -> "${w.nameKo} ${(c * 100).toInt()}%" },
+                enemyWeaponTop3 = null,
+                observedEquipment=unassigned,
                 decision = decision,
                 padStatus=if(pad==null) "조이스틱 탐색 중" else "${if(right) "오른쪽" else "왼쪽"} 원 확인 · ${if(detector.knobMoved) "화면에서 손잡이 이동 관측" else "손잡이 이동은 아직 미확인"}",
                 latencyMs = latency,
@@ -424,18 +428,11 @@ class LiveCaptureService : Service() {
         return dr + dg + db
     }
 
-    private fun pickTwoStickmen(cands: List<StickmanCandidate>): Pair<StickmanCandidate, StickmanCandidate>? {
-        val strong = cands.filter { it.quality >= 3.1f }
-        val first = strong.firstOrNull() ?: return null
-        val second = strong.firstOrNull { hypot(it.point.x - first.point.x, it.point.y - first.point.y) >= 0.08f } ?: return null
-        return first to second
-    }
-
     private fun stopCapture() {
         detector.clear();jumpHold.reset()
         TouchBridge.instance?.stopStickmanInput()
-        seed=null; seedCount=0; weaponRoles=null; lastSkillAt=0
-        LiveArenaState.update { it.copy(running = false, autoTouchEnabled = false, myLockedColor=null, enemyLockedColor=null, statusNote = "중지됨") }
+        seed=null; seedCount=0; weaponRoles=null; lastSkillAt=0;unassigned=null;myEstimate=null;enemyEstimate=null
+        LiveArenaState.update { LiveStatus(startSideRight=it.startSideRight,myWeaponId=it.myWeaponId,enemyWeaponId=it.enemyWeaponId,statusNote="중지됨") }
         virtualDisplay?.release()
         virtualDisplay = null
         imageReader?.close()

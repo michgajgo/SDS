@@ -27,16 +27,23 @@ class GameInputTest {
         val frame=scene();val w=frame.width;val h=frame.height
         val pixels=IntArray(w*h);frame.getPixels(pixels,0,w,0,0,w,h)
         val pad=HudPad().detect(pixels,w,h,true)
-        val players=findStickmanCandidates(frame).filter { it.point.x in .38f.. .61f && it.point.y in .37f.. .65f }
-        val red=players.first { it.rgb shr 16 and 255 > 95 && (it.rgb and 255)<40 }
-        val purple=players.first { (it.rgb and 255)>70 && (it.rgb shr 8 and 255)<30 }
-        val left=WeaponRecognizer.identifyNearCharacter(ctx,frame,red.point,red.rgb,purple.point)
-        val right=WeaponRecognizer.identifyNearCharacter(ctx,frame,purple.point,purple.rgb,red.point)
-        println("resting pad=$pad; near actors=${left?.weapon?.name}/${right?.weapon?.name}")
         assertNotNull(pad); assertEquals(.875f,pad!!.x,.006f);assertEquals(.73f,pad.y,.009f)
-        // Neither the clipping characters nor their life bars are weapons.
-        assertTrue("False equipment at overlap: ${left?.weapon?.name} / ${right?.weapon?.name}",
-            listOfNotNull(left,right).all { it.weapon.id==23 })
+        val players=findStickmanCandidates(frame).filter {hypot((it.point.x-pad.x)*w,(it.point.y-pad.y)*h)>pad.r*min(w,h)*1.15f}.take(12)
+        val pair=checkNotNull(combatPair(players,pixels,w,h));val colors=listOf(pair.first.rgb,pair.second.rgb)
+        assertTrue("Wrong body colours $colors",colors.any {it shr 16 and 255 >95 && (it and 255)<40} && colors.any {(it and 255)>70 && (it shr 8 and 255)<30})
+        val a=colorTarget(players,colors[0],colors[1],null)!!;val b=colorTarget(players,colors[1],colors[0],null)!!
+        assertEquals(66,WeaponRecognizer.getAllShapeClasses(ctx).size)
+        for(mirror in listOf(false,true)){
+            val p=if(mirror)IntArray(pixels.size){i->pixels[i/w*w+w-1-i%w]} else pixels
+            fun actor(c:StickmanCandidate)=Actor(c.point.copy(x=if(mirror)1-c.point.x else c.point.x),c.rgb)
+            val seen=WeaponRecognizer.inspect(ctx,p,w,h,actor(a),actor(b),pad.copy(x=if(mirror)1-pad.x else pad.x))
+            val ids=seen.map {it.match.weapon.id};val info=seen.joinToString {"${it.match.weapon.name}/${it.grip}@${it.center}"}
+            if(!mirror)android.util.Log.i("SDSProof","right=${pad.x},${pad.y},${pad.r} :: $info")
+            assertEquals("Photographed duel objects: $info",setOf(23,8),ids.toSet())
+            val glove=seen.first {it.match.weapon.id==23};val flying=seen.first {it.match.weapon.id==8}
+            assertEquals(if(mirror).54f else .46f,glove.center.x,.018f);assertEquals(Grip.SHARED,glove.grip)
+            assertEquals(if(mirror).695f else .305f,flying.center.x,.018f);assertEquals(Grip.LOOSE,flying.grip)
+        }
     }
 
     private data class E(val a:Int,val x:Float,val y:Float,val t:Long)
@@ -64,6 +71,7 @@ class GameInputTest {
             val dm=ctx.getSystemService(Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager
             val size=Point().also {dm.getDisplay(0).getRealSize(it)}
             val frame=scene();val pixels=IntArray(frame.width*frame.height);frame.getPixels(pixels,0,frame.width,0,0,frame.width,frame.height)
+            ins.waitForIdleSync()
             val pad=HudPad().detect(pixels,frame.width,frame.height,true)!!
             val (x,y,r)=pad.pixels(size.x,size.y);PadStore(ctx).right=true
             LiveArenaState.setAutoTouch(true)
@@ -86,6 +94,7 @@ class GameInputTest {
                 up!=null && up.t-down.t in 30..230 && hypot(down.x-x,down.y-y)<6 && contact.all {hypot(it.x-x,it.y-y)<6}
             }
             assertTrue("Game surface received drag, but no independent centre DOWN/UP tap",tap)
+            android.util.Log.i("SDSProof","Receiver: ${downs.size} centre presses; drag and separate tap; ${e.size} MotionEvents")
         }finally{
             LiveArenaState.setAutoTouch(false);shell("settings delete secure enabled_accessibility_services")
             ins.runOnMainSync {activity.finish()}
