@@ -1,17 +1,10 @@
 package com.supremeduelist.ai
 
-import android.Manifest
-import android.app.Activity
 import android.content.Context
-import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
-import android.media.projection.MediaProjectionManager
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
-import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -35,7 +28,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -50,7 +42,6 @@ private data class VideoInfo(val name: String, val duration: String, val resolut
 private fun MotionLabApp() {
     var catalogOpen by remember { mutableStateOf(false) }
     val context = LocalContext.current
-    val weapons = remember(context) { WeaponRepository.load(context) }
 
     var video by remember { mutableStateOf<VideoInfo?>(null) }
     var uriState by remember { mutableStateOf<Uri?>(null) }
@@ -59,43 +50,6 @@ private fun MotionLabApp() {
     var fps by remember { mutableIntStateOf(5) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-
-    val live by LiveArenaState.status.collectAsState()
-    val touchConnected by TouchBridge.connected.collectAsState()
-
-    val projectionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { res ->
-        if (res.resultCode == Activity.RESULT_OK && res.data != null) {
-            val intent = Intent(context, LiveCaptureService::class.java).apply {
-                putExtra(LiveCaptureService.EXTRA_CODE, res.resultCode)
-                putExtra(LiveCaptureService.EXTRA_DATA, res.data)
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
-            }
-        }
-    }
-
-    val notifLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) {
-        val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        projectionLauncher.launch(mgr.createScreenCaptureIntent())
-    }
-
-    fun requestLiveCapture() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else {
-            val mgr = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-            projectionLauncher.launch(mgr.createScreenCaptureIntent())
-        }
-    }
 
     fun analyze(startMs: Long = 0L, rate: Int = fps) {
         val selected = uriState ?: return
@@ -149,91 +103,8 @@ private fun MotionLabApp() {
             }
             if (catalogOpen) WeaponCatalog { catalogOpen = false }
 
-            Text("Motion Lab & Arena AI", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-            Text("스틱맨 윤곽·색상 인식 개선 + 전술 AI + 실시간 연습실 베타", color = Color(0xFFB8C2D2), fontSize = 13.sp)
-
-            // Live Arena Panel (V0.9 - V1.0 Foundation)
-            Panel("실시간 AI 연습실 (베타)", "개인 연습 환경에서 화면을 실시간으로 읽고, 허용된 경우 조이스틱만 조작해요.") {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = !live.mySideRight,
-                        onClick = { LiveArenaState.setSideAndJoy(false, 0.16f, 0.78f) },
-                        label = { Text("내 위치: 왼쪽") }
-                    )
-                    FilterChip(
-                        selected = live.mySideRight,
-                        onClick = { LiveArenaState.setSideAndJoy(true, 0.85f, 0.78f) },
-                        label = { Text("내 위치: 오른쪽") }
-                    )
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val myW = weapons.find { it.id == live.myWeaponId }
-                    val enW = weapons.find { it.id == live.enemyWeaponId }
-                    LiveWeaponPicker("내 무기", myW?.nameKo ?: "선택", weapons) {
-                        LiveArenaState.setWeapons(it?.id, live.enemyWeaponId)
-                    }
-                    LiveWeaponPicker("상대 무기", enW?.nameKo ?: "선택", weapons) {
-                        LiveArenaState.setWeapons(live.myWeaponId, it?.id)
-                    }
-                }
-
-                Text("상태: ${live.statusNote}", color = Color(0xFF9CBFFF), fontSize = 13.sp)
-                live.decision?.let { d ->
-                    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF232B3A))) {
-                        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text("AI 판단: ${d.moveLabel} · ${d.jumpLabel}", color = Color.White, fontWeight = FontWeight.Bold)
-                            Text("공격/스킬: ${d.attackLabel}", color = Color(0xFF9CBFFF), fontSize = 12.sp)
-                            Text(d.reason, color = Color(0xFFB8C2D2), fontSize = 12.sp)
-                        }
-                    }
-                }
-
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (!live.running) {
-                        Button(onClick = { requestLiveCapture() }, modifier = Modifier.weight(1f)) {
-                            Text("실시간 화면 인식 시작")
-                        }
-                    } else {
-                        Button(
-                            onClick = {
-                                val stop = Intent(context, LiveCaptureService::class.java).apply {
-                                    action = LiveCaptureService.ACTION_STOP
-                                }
-                                context.startService(stop)
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD9534F)),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("즉시 중지", color = Color.White, fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    if (!touchConnected) {
-                        OutlinedButton(onClick = {
-                            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                        }) {
-                            Text("터치 접근성 권한 열기")
-                        }
-                    } else {
-                        FilterChip(
-                            selected = live.autoTouchEnabled,
-                            onClick = { LiveArenaState.setAutoTouch(!live.autoTouchEnabled) },
-                            enabled = live.running,
-                            label = {
-                                Text(if (live.autoTouchEnabled) "자동 조이스틱 ON" else "자동 조이스틱 OFF (연습용)")
-                            }
-                        )
-                    }
-                }
-                Text(
-                    "조이스틱 중심: x ${(live.joyCenterX * 100).roundToInt()}%, y ${(live.joyCenterY * 100).roundToInt()}% · 화면 공유를 끄거나 즉시 중지를 누르면 바로 멈춰요.",
-                    color = Color(0xFF8792A3),
-                    fontSize = 11.sp
-                )
-            }
+            Text("Motion Lab & Tactical AI", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            Text("스틱맨 윤곽·색상 인식 개선 + 무기별 전술 AI 시뮬레이션", color = Color(0xFFB8C2D2), fontSize = 13.sp)
 
             Panel("01  녹화 영상 불러오기", "게임이 끝난 뒤 저장한 녹화 영상을 선택하세요.") {
                 Button(onClick = { picker.launch(arrayOf("video/*")) }, modifier = Modifier.fillMaxWidth(), enabled = !loading) {
@@ -274,24 +145,10 @@ private fun MotionLabApp() {
             }
 
             Text(
-                "온라인 대전 자동 조작이나 메모리 변조는 포함하지 않으며, 개인 연습 및 리플레이 분석용으로 설계되었습니다.",
+                "기기 보호를 위해 민감한 접근성·화면 공유 권한 없이 녹화 영상 분석과 전술 AI 판단만 우선 포함했습니다.",
                 color = Color(0xFF8792A3),
                 fontSize = 11.sp
             )
-        }
-    }
-}
-
-@Composable
-private fun LiveWeaponPicker(label: String, current: String, weapons: List<WeaponEntry>, onChoice: (WeaponEntry?) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Box {
-        OutlinedButton(onClick = { open = true }) { Text("$label: $current") }
-        DropdownMenu(open, onDismissRequest = { open = false }, modifier = Modifier.heightIn(max = 320.dp)) {
-            DropdownMenuItem(text = { Text("미지정") }, onClick = { onChoice(null); open = false })
-            weapons.forEach { w ->
-                DropdownMenuItem(text = { Text("${w.nameKo} (${w.type})") }, onClick = { onChoice(w); open = false })
-            }
         }
     }
 }
