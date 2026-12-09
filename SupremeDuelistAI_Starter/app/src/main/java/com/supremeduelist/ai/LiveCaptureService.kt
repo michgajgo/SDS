@@ -32,8 +32,6 @@ data class LiveStatus(
     val startSideRight: Boolean = true,
     val myLockedColor: Int? = null,
     val enemyLockedColor: Int? = null,
-    val joyCenterX: Float = 0.85f,
-    val joyCenterY: Float = 0.78f,
     val myPos: CharacterPoint? = null,
     val enemyPos: CharacterPoint? = null,
     val myDetectedWeapon: String? = null,
@@ -53,37 +51,28 @@ object LiveArenaState {
     private val _status = MutableStateFlow(LiveStatus())
     val status = _status.asStateFlow()
 
-    fun update(transform: (LiveStatus) -> LiveStatus) {
+    @Synchronized fun update(transform: (LiveStatus) -> LiveStatus) {
         _status.value = transform(_status.value)
     }
 
-    fun setAutoTouch(enabled: Boolean) {
+    @Synchronized fun setAutoTouch(enabled: Boolean) {
         _status.value = _status.value.copy(autoTouchEnabled = enabled)
         if (!enabled) TouchBridge.instance?.stopStickmanInput()
     }
 
-    fun setJoyCenter(joyX: Float, joyY: Float) {
-        _status.value = _status.value.copy(
-            joyCenterX = joyX.coerceIn(0.06f, 0.94f),
-            joyCenterY = joyY.coerceIn(0.20f, 0.92f)
-        )
-    }
-
-    fun setWeapons(myId: Int?, enemyId: Int?) {
+    @Synchronized fun setWeapons(myId: Int?, enemyId: Int?) {
         _status.value = _status.value.copy(myWeaponId = myId, enemyWeaponId = enemyId)
     }
 
-    fun setStartSideAndJoy(startSideRight: Boolean, joyX: Float, joyY: Float) {
+    @Synchronized fun setStartSide(startSideRight: Boolean) {
         _status.value = _status.value.copy(
             startSideRight = startSideRight,
-            joyCenterX = joyX,
-            joyCenterY = joyY,
             myLockedColor = null,
             enemyLockedColor = null
         )
     }
 
-    fun swapLockedColors() {
+    @Synchronized fun swapLockedColors() {
         val cur = _status.value
         _status.value = cur.copy(
             myLockedColor = cur.enemyLockedColor,
@@ -97,7 +86,7 @@ object LiveArenaState {
         )
     }
 
-    fun resetLockedColors() {
+    @Synchronized fun resetLockedColors() {
         _status.value = _status.value.copy(
             myLockedColor = null,
             enemyLockedColor = null,
@@ -402,8 +391,6 @@ class LiveCaptureService : Service() {
             val aimY=enemy.point.y-me.point.y+enVy.coerceIn(-1f,1f)*.08f
             val aimLength=hypot(aimX,aimY).coerceAtLeast(.01f)
             TouchBridge.instance?.updateStickmanTarget(
-                centerXNorm = state.joyCenterX,
-                centerYNorm = state.joyCenterY,
                 joyX = if(release) aimX/aimLength else decision.joyX,
                 joyY = if(release) aimY/aimLength else decision.joyY,
                 releaseSkillNow = release

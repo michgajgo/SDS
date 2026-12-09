@@ -34,6 +34,9 @@ internal fun LivePracticeSection() {
     val weapons = remember(context) { WeaponRepository.load(context) }
     val live by LiveArenaState.status.collectAsState()
     val touchConnected by TouchBridge.connected.collectAsState()
+    val pads = remember(context) { PadStore(context) }
+    var padRight by remember { mutableStateOf(pads.right) }
+    val padNotice by TouchBridge.notice.collectAsState()
 
     val projectionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -71,7 +74,7 @@ internal fun LivePracticeSection() {
 
     Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF1A202B)), shape = RoundedCornerShape(22.dp)) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("실시간 AI 자율 연습실 · V1.5 베타", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Text("실시간 AI 자율 연습실 · V1.5 베타 2", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             Text(
                 "경기 시작 전 왼쪽·오른쪽 캐릭터 색깔을 읽어 잠그고, 전투 중 위치가 뒤바뀌어도 색깔로 나와 상대를 구분해요.",
                 color = Color(0xFFB8C2D2),
@@ -83,12 +86,12 @@ internal fun LivePracticeSection() {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(
                     selected = !live.startSideRight,
-                    onClick = { LiveArenaState.setStartSideAndJoy(false, 0.16f, 0.78f) },
+                    onClick = { LiveArenaState.setStartSide(false) },
                     label = { Text("시작: 왼쪽") }
                 )
                 FilterChip(
                     selected = live.startSideRight,
-                    onClick = { LiveArenaState.setStartSideAndJoy(true, 0.85f, 0.78f) },
+                    onClick = { LiveArenaState.setStartSide(true) },
                     label = { Text("시작: 오른쪽") }
                 )
             }
@@ -215,37 +218,23 @@ internal fun LivePracticeSection() {
             }
 
             Text(
-                "조이스틱 중심 보정 (가로 화면 기준): X ${(live.joyCenterX * 100).roundToInt()}% · Y ${(live.joyCenterY * 100).roundToInt()}%",
+                "AI가 조종할 조이스틱",
                 color = Color(0xFF9CBFFF),
                 fontSize = 12.sp,
                 fontWeight = FontWeight.Medium
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = { LiveArenaState.setJoyCenter(0.15f, 0.76f) },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                ) { Text("왼쪽 하단", fontSize = 11.sp) }
-                OutlinedButton(
-                    onClick = { LiveArenaState.setJoyCenter(0.85f, 0.76f) },
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                ) { Text("오른쪽 하단", fontSize = 11.sp) }
-                if (touchConnected) {
-                    OutlinedButton(
-                        onClick = { TouchBridge.instance?.runCalibrationTest(live.joyCenterX, live.joyCenterY) },
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
-                    ) { Text("터치 테스트", fontSize = 11.sp) }
+                for(right in listOf(false,true)) {
+                    FilterChip(selected=padRight==right,onClick={
+                        TouchBridge.instance?.cancelPicker(); LiveArenaState.setAutoTouch(false)
+                        pads.right=right; padRight=right
+                        TouchBridge.notice.value="선택한 쪽의 보정값을 사용해요. 처음이면 게임에서 위치를 지정해 주세요."
+                    },label={Text(if(right) "오른쪽 조이스틱" else "왼쪽 조이스틱")})
                 }
             }
-            Slider(
-                value = live.joyCenterX,
-                onValueChange = { LiveArenaState.setJoyCenter(it, live.joyCenterY) },
-                valueRange = 0.08f..0.92f
-            )
-            Slider(
-                value = live.joyCenterY,
-                onValueChange = { LiveArenaState.setJoyCenter(live.joyCenterX, it) },
-                valueRange = 0.45f..0.90f
-            )
+            Text("게임을 띄운 상태에서 보정하세요. 전체 화면이면 버튼을 누른 뒤 3.5초 안에 게임으로 돌아가세요. 중심과 테두리를 누르면 시험 이동해요.",color=Color.White,fontSize=13.sp)
+            Button(enabled=touchConnected,onClick={TouchBridge.instance?.startPicker()}){Text("게임에서 직접 보정·시험")}
+            Text(padNotice,color=Color(0xFF9CBFFF),fontSize=12.sp)
             Text(
                 "연속 홀드 조이스틱 + 점프 자동 제어 · 상단 알림의 [즉시 중지]로 언제든 멈춰요.",
                 color = Color(0xFF8792A3),

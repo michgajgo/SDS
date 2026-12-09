@@ -15,6 +15,7 @@ import kotlin.math.hypot
 import kotlin.math.min
 
 object TouchBridge {
+    val notice = MutableStateFlow("게임 화면 배치를 바꾸면 조이스틱을 다시 보정해 주세요.")
     private val _connected = MutableStateFlow(false)
     val connected = _connected.asStateFlow()
 
@@ -36,11 +37,21 @@ object TouchBridge {
  * so movement, upward jumping, and weapon aiming stay smooth and responsive.
  */
 class StickmanTouchService : AccessibilityService() {
+    private val pads by lazy { PadStore(this) }
+    private val picker by lazy { PadPicker(this,::currentScreenSize) { pad,w,h ->
+        pads.save(pad,w,h)
+        TouchBridge.notice.value="중심 X ${(pad.x*100).toInt()}% · Y ${(pad.y*100).toInt()}% 저장. 시험 입력 중…"
+        mainHandler.postDelayed({ if(currentScreenSize()==(w to h) && !LiveArenaState.status.value.autoTouchEnabled) runCalibrationTest(pad) },180L)
+    } }
+    fun startPicker(){
+        LiveArenaState.setAutoTouch(false)
+        TouchBridge.notice.value="3.5초 후 보정 화면이 열려요. 게임을 보여 주세요."
+        picker.start(pads.right)
+    }
+    fun cancelPicker(){picker.close()}
     private val mainHandler = Handler(Looper.getMainLooper())
 
     @Volatile private var active = false
-    @Volatile private var targetCenterXNorm = 0.85f
-    @Volatile private var targetCenterYNorm = 0.76f
     @Volatile private var targetJoyX = 0f
     @Volatile private var targetJoyY = 0f
     @Volatile private var pendingReleaseSkill = false
@@ -65,11 +76,13 @@ class StickmanTouchService : AccessibilityService() {
     }
 
     override fun onInterrupt() {
+        picker.close()
         stopStickmanInput()
         LiveArenaState.setAutoTouch(false)
     }
 
     override fun onDestroy() {
+        picker.close(); mainHandler.removeCallbacksAndMessages(null)
         stopStickmanInput()
         LiveArenaState.setAutoTouch(false)
         TouchBridge.instance = null
@@ -91,19 +104,15 @@ class StickmanTouchService : AccessibilityService() {
     }
 
     fun updateStickmanTarget(
-        centerXNorm: Float,
-        centerYNorm: Float,
         joyX: Float,
         joyY: Float,
         releaseSkillNow: Boolean
     ) {
         if(Looper.myLooper()!=Looper.getMainLooper()) {
-            mainHandler.post { updateStickmanTarget(centerXNorm,centerYNorm,joyX,joyY,releaseSkillNow) }; return
+            mainHandler.post { updateStickmanTarget(joyX,joyY,releaseSkillNow) }; return
         }
         if(!LiveArenaState.status.value.autoTouchEnabled) return
         targetTime=android.os.SystemClock.elapsedRealtime()
-        targetCenterXNorm = centerXNorm.coerceIn(0.06f, 0.94f)
-        targetCenterYNorm = centerYNorm.coerceIn(0.15f, 0.92f)
         targetJoyX = joyX.coerceIn(-1f, 1f)
         targetJoyY = joyY.coerceIn(-1f, 1f)
         if (releaseSkillNow) { pendingReleaseSkill = true; releaseX=joyX; releaseY=joyY }
@@ -138,12 +147,10 @@ class StickmanTouchService : AccessibilityService() {
      * Runs a short 4-direction test (Up jump -> Left -> Right) on the calibrated joystick
      * so the user can visually confirm the virtual thumb hits the game's joystick.
      */
-    fun runCalibrationTest(centerXNorm: Float, centerYNorm: Float) {
+    private fun runCalibrationTest(pad:Pad) {
         mainHandler.post {
             val (w, h) = currentScreenSize()
-            val cx = (centerXNorm * w).coerceIn(30f, w - 30f)
-            val cy = (centerYNorm * h).coerceIn(30f, h - 30f)
-            val radius = (min(w, h) * 0.16f).coerceIn(120f, 260f)
+            val (cx,cy,radius)=pad.pixels(w,h)
             val path = Path().apply {
                 moveTo(cx, cy)
                 lineTo(cx, (cy - radius).coerceAtLeast(20f)) // Jump UP
@@ -152,7 +159,11 @@ class StickmanTouchService : AccessibilityService() {
                 lineTo(cx, cy)
             }
             val stroke = GestureDescription.StrokeDescription(path, 0L, 650L, false)
-            dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+            val ok=dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(),object:GestureResultCallback(){
+                override fun onCompleted(g:GestureDescription?) { TouchBridge.notice.value="시험 입력 전달 완료 · 게임에서 조이스틱이 움직였는지 확인해 주세요." }
+                override fun onCancelled(g:GestureDescription?) { TouchBridge.notice.value="시험 입력이 취소됐어요. 다른 터치를 멈추고 다시 보정해 주세요." }
+            },mainHandler)
+            if(!ok) TouchBridge.notice.value="시험 입력이 거부됐어요. 접근성 연결을 확인해 주세요."
         }
     }
 
@@ -161,10 +172,7 @@ class StickmanTouchService : AccessibilityService() {
         if (!LiveArenaState.status.value.autoTouchEnabled || android.os.SystemClock.elapsedRealtime()-targetTime>350L) { stopStickmanInput(); return }
 
         val (w, h) = currentScreenSize()
-        val centerX = (targetCenterXNorm * w).coerceIn(30f, w - 30f)
-        val centerY = (targetCenterYNorm * h).coerceIn(30f, h - 30f)
-        // Use 16% of the shorter screen dimension (~170-230px on Galaxy) so the joystick clears its deadzone cleanly
-        val radius = min(w, h) * 0.165f
+        val (centerX,centerY,radius)=pads.read(w,h).pixels(w,h)
 
         val rawX = if(pendingReleaseSkill) releaseX else targetJoyX
         val rawY = if(pendingReleaseSkill) releaseY else targetJoyY
@@ -222,6 +230,7 @@ class StickmanTouchService : AccessibilityService() {
                 }
 
                 override fun onCancelled(gestureDescription: GestureDescription?) {
+                    if(active) TouchBridge.notice.value="AI 입력 취소됨 · 친구의 터치 등 다른 입력과 겹치면 안드로이드가 취소할 수 있어요."
                     gestureInFlight = false
                     activeStroke = null
                     if (active) {
@@ -233,6 +242,7 @@ class StickmanTouchService : AccessibilityService() {
         )
 
         if (!ok) {
+            TouchBridge.notice.value="AI 입력 전달 실패 · 접근성 연결을 확인해 주세요."
             gestureInFlight = false
             activeStroke = null
             if (active) {
