@@ -2,6 +2,11 @@ name: Build Android APK
 
 on:
   workflow_dispatch:
+    inputs:
+      device_check:
+        description: Run Android touch and gameplay-frame regressions
+        type: boolean
+        default: false
   push:
     branches: [ main ]
   pull_request:
@@ -39,3 +44,25 @@ jobs:
           path: SupremeDuelistAI_Starter/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+      - name: Enable KVM for Android checks
+        if: github.event_name == 'workflow_dispatch' && inputs.device_check
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Check real Android gestures and screenshot recognition
+        if: github.event_name == 'workflow_dispatch' && inputs.device_check
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_5
+          disable-animations: true
+          script: gradle -p SupremeDuelistAI_Starter :app:connectedDebugAndroidTest
+      - name: Device test report
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.device_check
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-input-check
+          path: SupremeDuelistAI_Starter/app/build/outputs/androidTest-results/connected/debug/**/*.xml
