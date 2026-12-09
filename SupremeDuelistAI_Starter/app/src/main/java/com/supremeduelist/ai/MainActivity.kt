@@ -56,7 +56,7 @@ private fun MotionLabApp() {
         Column(Modifier.fillMaxSize().background(Color(0xFF10131A)).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text("SUPREME DUELIST AI", color = Color(0xFF9CBFFF), fontSize = 12.sp, fontWeight = FontWeight.Bold)
             Text("Motion Lab", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-            Text("V0.2 · 프레임 추출 및 위치 후보 탐지", color = Color(0xFFB8C2D2))
+            Text("V0.3 · 조작 UI 제외 및 위치 연속성 개선", color = Color(0xFFB8C2D2))
             Panel("01  영상 불러오기", "게임이 끝난 뒤 저장한 녹화 영상을 선택하세요.") {
                 Button(onClick = { picker.launch(arrayOf("video/*")) }, modifier = Modifier.fillMaxWidth(), enabled = !loading) { Text("기기에서 영상 선택") }
                 if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -84,7 +84,7 @@ private fun MotionLabApp() {
                 val yellowHits = data.frames.count { it.yellow != null }
                 Panel("03  분석 결과", data.frames.size.toString() + "개 프레임 추출 · 약 1초 간격") {
                     Text("청록색 탐지: " + cyanHits + " / " + data.frames.size + "    노란색 탐지: " + yellowHits + " / " + data.frames.size, color = Color.White)
-                    Text("아래는 처음 12개 프레임입니다. 점은 색상 영역의 추정 중심이며 정확한 인물 인식 결과가 아닐 수 있습니다.", color = Color(0xFFB8C2D2), fontSize = 12.sp)
+                    Text("V0.3은 오른쪽 아래 가상 조이스틱 영역을 제외하고, 직전 프레임의 위치를 참고해 후보를 선택합니다. 색상 기반 추정이므로 오인식이 남을 수 있습니다.", color = Color(0xFFB8C2D2), fontSize = 12.sp)
                     data.frames.take(12).forEach { frame ->
                         Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                             Text((frame.timeMs / 1000).toString() + "초", color = Color(0xFF9CBFFF), fontWeight = FontWeight.Bold)
@@ -98,8 +98,8 @@ private fun MotionLabApp() {
                     }
                 }
             }
-            Panel("04  다음 개발 단계", "이번 버전은 색상 영역 기반의 위치 후보 탐지입니다. 다음에는 캐릭터 윤곽 인식, 위치 수동 보정, 전체 이동 궤적 그래프를 추가합니다.") {}
-            Text("분석은 사용자가 선택한 녹화 영상으로 경기 후 진행합니다. 실시간 게임 조작이나 자동 입력 기능은 포함하지 않습니다.", color = Color(0xFF8792A3), fontSize = 11.sp)
+            Panel("04  다음 개발 단계", "다음에는 캐릭터 윤곽과 실제 이동 궤적을 함께 분석하고, 사용자가 탐지 위치를 보정할 수 있는 기능을 추가합니다.") {}
+            Text("현재 버전은 녹화 영상의 사후 분석 전용입니다. 자동 입력 기능은 포함하지 않습니다.", color = Color(0xFF8792A3), fontSize = 11.sp)
         }
     }
 }
