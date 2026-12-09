@@ -228,7 +228,39 @@ internal fun LivePracticeSection() {
             }
 
             Text(
-                "조이스틱 중심: x ${(live.joyCenterX * 100).roundToInt()}%, y ${(live.joyCenterY * 100).roundToInt()}% · 즉시 중지로 언제든 멈춰요.",
+                "조이스틱 중심 보정 (가로 화면 기준): X ${(live.joyCenterX * 100).roundToInt()}% · Y ${(live.joyCenterY * 100).roundToInt()}%",
+                color = Color(0xFF9CBFFF),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { LiveArenaState.setJoyCenter(0.15f, 0.76f) },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                ) { Text("왼쪽 하단", fontSize = 11.sp) }
+                OutlinedButton(
+                    onClick = { LiveArenaState.setJoyCenter(0.85f, 0.76f) },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                ) { Text("오른쪽 하단", fontSize = 11.sp) }
+                if (touchConnected) {
+                    OutlinedButton(
+                        onClick = { TouchBridge.instance?.runCalibrationTest(live.joyCenterX, live.joyCenterY) },
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                    ) { Text("터치 테스트", fontSize = 11.sp) }
+                }
+            }
+            Slider(
+                value = live.joyCenterX,
+                onValueChange = { LiveArenaState.setJoyCenter(it, live.joyCenterY) },
+                valueRange = 0.08f..0.92f
+            )
+            Slider(
+                value = live.joyCenterY,
+                onValueChange = { LiveArenaState.setJoyCenter(live.joyCenterX, it) },
+                valueRange = 0.45f..0.90f
+            )
+            Text(
+                "연속 홀드 조이스틱 + 점프 자동 제어 · 상단 알림의 [즉시 중지]로 언제든 멈춰요.",
                 color = Color(0xFF8792A3),
                 fontSize = 11.sp
             )

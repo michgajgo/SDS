@@ -59,6 +59,14 @@ object LiveArenaState {
 
     fun setAutoTouch(enabled: Boolean) {
         _status.value = _status.value.copy(autoTouchEnabled = enabled)
+        if (!enabled) TouchBridge.instance?.stopStickmanInput()
+    }
+
+    fun setJoyCenter(joyX: Float, joyY: Float) {
+        _status.value = _status.value.copy(
+            joyCenterX = joyX.coerceIn(0.06f, 0.94f),
+            joyCenterY = joyY.coerceIn(0.20f, 0.92f)
+        )
     }
 
     fun setWeapons(myId: Int?, enemyId: Int?) {
@@ -338,7 +346,8 @@ class LiveCaptureService : Service() {
                 myHpRatio = me?.let { estimateHpBarAbove(bitmap, it.point) },
                 enemyHpRatio = enemy?.let { estimateHpBarAbove(bitmap, it.point) },
                 myWeapon = myWeapon,
-                enemyWeapon = enemyWeapon
+                enemyWeapon = enemyWeapon,
+                nowMs = now
             )
         )
 
@@ -364,19 +373,15 @@ class LiveCaptureService : Service() {
         }
 
         if (state.autoTouchEnabled && me != null && enemy != null) {
-            val dx = enemy.point.x - me.point.x
-            val dy = enemy.point.y - me.point.y
-            val dist = hypot(dx, dy)
-            val shouldAttack = dist <= 0.28f && abs(dy) < 0.18f && (now / 220L) % 2L == 0L
-            TouchBridge.instance?.performStickmanInput(
+            TouchBridge.instance?.updateStickmanTarget(
                 centerXNorm = state.joyCenterX,
                 centerYNorm = state.joyCenterY,
-                radiusPx = 95f,
                 joyX = decision.joyX,
                 joyY = decision.joyY,
-                attackDirectionX = if (shouldAttack) dx else null,
-                attackDirectionY = if (shouldAttack) dy else null
+                releaseSkillNow = decision.shouldReleaseSkill
             )
+        } else {
+            TouchBridge.instance?.stopStickmanInput()
         }
     }
 
@@ -395,6 +400,7 @@ class LiveCaptureService : Service() {
     }
 
     private fun stopCapture() {
+        TouchBridge.instance?.stopStickmanInput()
         LiveArenaState.update { it.copy(running = false, autoTouchEnabled = false, statusNote = "중지됨") }
         virtualDisplay?.release()
         virtualDisplay = null

@@ -6,9 +6,9 @@ import kotlin.math.abs
 import kotlin.math.hypot
 
 enum class RangeBand(val label: String, val idealMinDist: Float, val idealMaxDist: Float) {
-    MELEE("근접", 0.06f, 0.17f),
-    MID("중거리", 0.15f, 0.30f),
-    RANGED("원거리", 0.26f, 0.48f)
+    MELEE("근접", 0.05f, 0.16f),
+    MID("중거리", 0.14f, 0.28f),
+    RANGED("원거리", 0.24f, 0.45f)
 }
 
 data class WeaponEntry(
@@ -34,7 +34,8 @@ data class CombatSnapshot(
     val myHpRatio: Float? = null,
     val enemyHpRatio: Float? = null,
     val myWeapon: WeaponEntry? = null,
-    val enemyWeapon: WeaponEntry? = null
+    val enemyWeapon: WeaponEntry? = null,
+    val nowMs: Long = 0L
 )
 
 data class AiDecision(
@@ -43,7 +44,9 @@ data class AiDecision(
     val attackLabel: String,
     val reason: String,
     val joyX: Float,
-    val joyY: Float
+    val joyY: Float,
+    val shouldJump: Boolean = false,
+    val shouldReleaseSkill: Boolean = false
 )
 
 object WeaponRepository {
@@ -113,68 +116,72 @@ object AiDecisionEngine {
         val myBand = s.myWeapon?.rangeBand ?: RangeBand.MID
         val enemyBand = s.enemyWeapon?.rangeBand ?: RangeBand.MID
 
-        // 1. Edge / fall recovery priority
-        val nearLeftEdge = me.x < 0.14f
-        val nearRightEdge = me.x > 0.86f
-        val fallingLow = me.y > 0.78f
+        // 1. Edge / fall recovery priority (strong upward jump toward center)
+        val nearLeftEdge = me.x < 0.17f
+        val nearRightEdge = me.x > 0.83f
+        val fallingLow = me.y > 0.70f
         if (fallingLow || nearLeftEdge || nearRightEdge) {
             val recoveryX = when {
-                nearLeftEdge -> 0.9f
-                nearRightEdge -> -0.9f
-                else -> if (me.x < 0.5f) 0.6f else -0.6f
+                nearLeftEdge -> 0.85f
+                nearRightEdge -> -0.85f
+                else -> if (me.x < 0.5f) 0.55f else -0.55f
             }
-            val recoveryY = if (fallingLow) -0.9f else -0.35f
+            val recoveryY = -1.0f
             return AiDecision(
                 moveLabel = if (recoveryX > 0f) "중앙(우) 복귀" else "중앙(좌) 복귀",
-                jumpLabel = if (fallingLow) "긴급 점프 복귀" else "안전 점프",
-                attackLabel = "견제·생존 우선",
-                reason = "화면 가장자리/하단 낙하 위험 구간(x=${(me.x * 100).toInt()}%, y=${(me.y * 100).toInt()}%)이라 중앙 복귀를 최우선으로 잡았어요.",
+                jumpLabel = if (fallingLow) "긴급 점프 복귀" else "가장자리 안전 점프",
+                attackLabel = "생존 우선",
+                reason = "화면 가장자리/하단 낙하 위험(x=${(me.x * 100).toInt()}%, y=${(me.y * 100).toInt()}%)이라 위로 점프하며 중앙으로 복귀해요.",
                 joyX = recoveryX,
-                joyY = recoveryY
+                joyY = recoveryY,
+                shouldJump = true,
+                shouldReleaseSkill = false
             )
         }
 
         // 2. Range management based on my weapon vs opponent weapon
         val desiredMin = if (enemyBand == RangeBand.MELEE && myBand != RangeBand.MELEE) {
-            maxOf(myBand.idealMinDist, 0.22f)
+            maxOf(myBand.idealMinDist, 0.20f)
         } else {
             myBand.idealMinDist
         }
         val desiredMax = myBand.idealMaxDist
 
         val (moveLabel, joyX) = when {
-            distance > desiredMax -> (if (enemyOnRight) "오른쪽 접근" else "왼쪽 접근") to (if (enemyOnRight) 0.85f else -0.85f)
-            distance < desiredMin -> (if (enemyOnRight) "왼쪽 거리 벌리기" else "오른쪽 거리 벌리기") to (if (enemyOnRight) -0.8f else 0.8f)
-            else -> "적정 사거리 유지" to (if (enemyOnRight) 0.25f else -0.25f)
+            distance > desiredMax -> (if (enemyOnRight) "오른쪽 접근" else "왼쪽 접근") to (if (enemyOnRight) 0.95f else -0.95f)
+            distance < desiredMin -> (if (enemyOnRight) "왼쪽 거리 벌리기" else "오른쪽 거리 벌리기") to (if (enemyOnRight) -0.85f else 0.85f)
+            else -> (if (enemyOnRight) "오른쪽 압박" else "왼쪽 압박") to (if (enemyOnRight) 0.55f else -0.55f)
         }
 
-        // 3. Vertical / jump judgment
-        val enemyClosingFast = (enemyOnRight && s.enemyVelocityX < -0.18f) || (!enemyOnRight && s.enemyVelocityX > 0.18f)
-        val (jumpLabel, joyY) = when {
-            dy < -0.12f -> "상승 추격 점프" to -0.8f
-            enemyClosingFast && distance < 0.16f && enemyBand == RangeBand.MELEE -> "근접 돌진 회피 점프" to -0.75f
-            else -> "지상 균형 유지" to 0f
+        // 3. Active vertical / jump judgment (Supreme Duelist uses joystick UP to jump)
+        val enemyClosingFast = (enemyOnRight && s.enemyVelocityX < -0.14f) || (!enemyOnRight && s.enemyVelocityX > 0.14f)
+        val stuckOnObstacle = distance > 0.16f && abs(s.myVelocityX) < 0.045f && abs(s.myVelocityY) < 0.06f
+        val periodicHop = s.nowMs > 0L && distance < 0.34f && ((s.nowMs / 350L) % 5L == 0L)
+
+        val (jumpLabel, joyY, shouldJump) = when {
+            dy < -0.07f -> Triple("상승 추격 점프", -0.95f, true)
+            enemyClosingFast && distance < 0.22f -> Triple("돌진 회피 점프", -0.95f, true)
+            stuckOnObstacle -> Triple("장애물 넘기 점프", -1.0f, true)
+            periodicHop -> Triple("점프 공격 도약", -0.90f, true)
+            else -> Triple("지상 교전", -0.12f, false)
         }
 
-        // 4. Attack / skill timing
-        val inEffectiveRange = distance in (desiredMin * 0.75f)..(desiredMax * 1.15f)
+        // 4. Attack / weapon skill release timing
+        val inEffectiveRange = distance in (desiredMin * 0.65f)..(desiredMax * 1.25f)
+        val chargeCycleMs = ((s.myWeapon?.estimatedChargeSec ?: 1.8f) * 1000f).toLong().coerceIn(900L, 4000L)
+        val skillWindow = s.nowMs > 0L && (s.nowMs % chargeCycleMs) < 260L
+        val shouldReleaseSkill = inEffectiveRange && abs(dy) < 0.20f && skillWindow
+
         val attackLabel = when {
-            inEffectiveRange && abs(dy) < 0.16f -> {
-                val weaponName = s.myWeapon?.nameKo ?: "무기"
-                if (s.myWeapon?.estimatedChargeSec != null) "$weaponName 스킬·연계 각" else "$weaponName 유효 사거리 교전"
-            }
+            shouldReleaseSkill -> "${s.myWeapon?.nameKo ?: "무기"} 스킬·공격 발동"
+            inEffectiveRange && abs(dy) < 0.20f -> "${s.myWeapon?.nameKo ?: "무기"} 유효 사거리 타격"
             distance < desiredMin -> "근접 이탈 후 반격"
-            else -> "거리 좁히며 충전 대기"
+            else -> "거리 좁히며 접근"
         }
 
         val myName = s.myWeapon?.nameKo ?: "미지정"
         val enemyName = s.enemyWeapon?.nameKo ?: "미지정"
-        val reason = "거리 ${(distance * 100).toInt()}% · 내 무기($myName/${myBand.label}) vs 상대($enemyName/${enemyBand.label}). " +
-            when {
-                distance > desiredMax -> "유효 사거리 밖이라 거리를 좁혀요."
-                distance < desiredMin -> "상대 근접 압박 구간이라 적정 거리로 빠져요."
-                else -> "유효 사거리 안이라 자세를 유지하며 공격·스킬 타이밍을 노려요."
-            }
+        val reason = "거리 ${(distance * 100).toInt()}% · 내($myName/${myBand.label}) vs 상대($enemyName/${enemyBand.label})."
 
         return AiDecision(
             moveLabel = moveLabel,
@@ -182,7 +189,9 @@ object AiDecisionEngine {
             attackLabel = attackLabel,
             reason = reason,
             joyX = joyX,
-            joyY = joyY
+            joyY = joyY,
+            shouldJump = shouldJump,
+            shouldReleaseSkill = shouldReleaseSkill
         )
     }
 }

@@ -3,10 +3,16 @@ package com.supremeduelist.ai
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
+import android.graphics.Point
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlin.math.hypot
+import kotlin.math.min
 
 object TouchBridge {
     private val _connected = MutableStateFlow(false)
@@ -21,7 +27,30 @@ object TouchBridge {
     }
 }
 
+/**
+ * Continuous-hold virtual thumb controller for Supreme Duelist Stickman.
+ *
+ * Unlike short tap-and-release swipes (which reset the joystick and drop frames),
+ * this service holds the finger down using StrokeDescription(..., willContinue = true)
+ * and chains continueStroke() segments on Android's GestureResultCallback.onCompleted
+ * so movement, upward jumping, and weapon aiming stay smooth and responsive.
+ */
 class StickmanTouchService : AccessibilityService() {
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    @Volatile private var active = false
+    @Volatile private var targetCenterXNorm = 0.85f
+    @Volatile private var targetCenterYNorm = 0.76f
+    @Volatile private var targetJoyX = 0f
+    @Volatile private var targetJoyY = 0f
+    @Volatile private var pendingReleaseSkill = false
+
+    private var activeStroke: GestureDescription.StrokeDescription? = null
+    private var curFingerX = 0f
+    private var curFingerY = 0f
+    private var gestureInFlight = false
+    private var holdStartTimeMs = 0L
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         TouchBridge.instance = this
@@ -29,14 +58,16 @@ class StickmanTouchService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        // Gesture-only service for user-approved personal practice mode.
+        // Gesture-only service for personal practice mode.
     }
 
     override fun onInterrupt() {
+        stopStickmanInput()
         LiveArenaState.setAutoTouch(false)
     }
 
     override fun onDestroy() {
+        stopStickmanInput()
         LiveArenaState.setAutoTouch(false)
         TouchBridge.instance = null
         TouchBridge.setConnected(false)
@@ -44,40 +75,166 @@ class StickmanTouchService : AccessibilityService() {
     }
 
     /**
-     * Moves the virtual joystick from its calibrated center toward (joyX, joyY),
-     * or executes a quick directional flick when attacking/using a weapon skill.
+     * Reads the REAL current display size (correctly reflecting LANDSCAPE when the game is open).
      */
-    fun performStickmanInput(
+    private fun currentScreenSize(): Pair<Int, Int> {
+        val wm = getSystemService(WindowManager::class.java)
+        if (wm != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val b = wm.maximumWindowMetrics.bounds
+                if (b.width() > 0 && b.height() > 0) return b.width() to b.height()
+            } else {
+                val pt = Point()
+                @Suppress("DEPRECATION")
+                wm.defaultDisplay?.getRealSize(pt)
+                if (pt.x > 0 && pt.y > 0) return pt.x to pt.y
+            }
+        }
+        val dm = resources.displayMetrics
+        return dm.widthPixels to dm.heightPixels
+    }
+
+    fun updateStickmanTarget(
         centerXNorm: Float,
         centerYNorm: Float,
-        radiusPx: Float,
         joyX: Float,
         joyY: Float,
-        attackDirectionX: Float?,
-        attackDirectionY: Float?,
-        durationMs: Long = 130L
-    ): Boolean {
-        val dm = resources.displayMetrics
-        val startX = (centerXNorm * dm.widthPixels).coerceIn(20f, dm.widthPixels - 20f)
-        val startY = (centerYNorm * dm.heightPixels).coerceIn(20f, dm.heightPixels - 20f)
+        releaseSkillNow: Boolean
+    ) {
+        targetCenterXNorm = centerXNorm.coerceIn(0.06f, 0.94f)
+        targetCenterYNorm = centerYNorm.coerceIn(0.15f, 0.92f)
+        targetJoyX = joyX.coerceIn(-1f, 1f)
+        targetJoyY = joyY.coerceIn(-1f, 1f)
+        if (releaseSkillNow) pendingReleaseSkill = true
 
-        val dirX = attackDirectionX ?: joyX
-        val dirY = attackDirectionY ?: joyY
-        val mag = hypot(dirX, dirY).coerceAtLeast(0.01f)
-        val normX = (dirX / mag).coerceIn(-1f, 1f)
-        val normY = (dirY / mag).coerceIn(-1f, 1f)
-        val scale = if (attackDirectionX != null) 1.15f else minOf(1f, mag)
-
-        val endX = (startX + normX * radiusPx * scale).coerceIn(10f, dm.widthPixels - 10f)
-        val endY = (startY + normY * radiusPx * scale).coerceIn(10f, dm.heightPixels - 10f)
-
-        val path = Path().apply {
-            moveTo(startX, startY)
-            lineTo(endX, endY)
+        if (!active) {
+            active = true
+            mainHandler.post { pumpNextSegment() }
+        } else if (!gestureInFlight) {
+            mainHandler.post { pumpNextSegment() }
         }
-        val effectiveDuration = if (attackDirectionX != null) 75L else durationMs.coerceIn(45L, 350L)
-        val stroke = GestureDescription.StrokeDescription(path, 0L, effectiveDuration)
-        val gesture = GestureDescription.Builder().addStroke(stroke).build()
-        return dispatchGesture(gesture, null, null)
+    }
+
+    fun stopStickmanInput() {
+        active = false
+        pendingReleaseSkill = false
+        mainHandler.post {
+            val prev = activeStroke
+            activeStroke = null
+            if (prev != null && !gestureInFlight) {
+                // Gracefully lift the finger at its current position
+                val liftPath = Path().apply { moveTo(curFingerX, curFingerY) }
+                val lift = prev.continueStroke(liftPath, 0L, 25L, false)
+                runCatching {
+                    dispatchGesture(GestureDescription.Builder().addStroke(lift).build(), null, null)
+                }
+            }
+        }
+    }
+
+    /**
+     * Runs a short 4-direction test (Up jump -> Left -> Right) on the calibrated joystick
+     * so the user can visually confirm the virtual thumb hits the game's joystick.
+     */
+    fun runCalibrationTest(centerXNorm: Float, centerYNorm: Float) {
+        mainHandler.post {
+            val (w, h) = currentScreenSize()
+            val cx = (centerXNorm * w).coerceIn(30f, w - 30f)
+            val cy = (centerYNorm * h).coerceIn(30f, h - 30f)
+            val radius = (min(w, h) * 0.16f).coerceIn(120f, 260f)
+            val path = Path().apply {
+                moveTo(cx, cy)
+                lineTo(cx, (cy - radius).coerceAtLeast(20f)) // Jump UP
+                lineTo((cx - radius).coerceAtLeast(20f), cy) // Move LEFT
+                lineTo((cx + radius).coerceAtMost(w - 20f), cy) // Move RIGHT
+                lineTo(cx, cy)
+            }
+            val stroke = GestureDescription.StrokeDescription(path, 0L, 650L, false)
+            dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+        }
+    }
+
+    private fun pumpNextSegment() {
+        if (!active || gestureInFlight) return
+
+        val (w, h) = currentScreenSize()
+        val centerX = (targetCenterXNorm * w).coerceIn(30f, w - 30f)
+        val centerY = (targetCenterYNorm * h).coerceIn(30f, h - 30f)
+        // Use 16% of the shorter screen dimension (~170-230px on Galaxy) so the joystick clears its deadzone cleanly
+        val radius = (min(w, h) * 0.165f).coerceIn(130f, 270f)
+
+        val rawX = targetJoyX
+        val rawY = targetJoyY
+        val mag = hypot(rawX, rawY)
+        val (nx, ny) = if (mag > 0.05f) {
+            val clampedMag = min(1f, mag)
+            (rawX / mag) * clampedMag to (rawY / mag) * clampedMag
+        } else {
+            0f to 0f
+        }
+
+        val dstX = (centerX + nx * radius).coerceIn(12f, w - 12f)
+        val dstY = (centerY + ny * radius).coerceIn(12f, h - 12f)
+
+        val now = System.currentTimeMillis()
+        // Android caps a single continuous gesture chain at 60 seconds; refresh cleanly every 12s or on skill release
+        val shouldLift = pendingReleaseSkill || (activeStroke != null && now - holdStartTimeMs > 12_000L)
+        if (pendingReleaseSkill) pendingReleaseSkill = false
+
+        val prev = activeStroke
+        val segmentDurationMs = 95L
+
+        val stroke = if (prev == null) {
+            holdStartTimeMs = now
+            val path = Path().apply {
+                moveTo(centerX, centerY)
+                lineTo(dstX, dstY)
+            }
+            curFingerX = dstX
+            curFingerY = dstY
+            GestureDescription.StrokeDescription(path, 0L, segmentDurationMs, !shouldLift)
+        } else {
+            val path = Path().apply {
+                moveTo(curFingerX, curFingerY)
+                lineTo(dstX, dstY)
+            }
+            curFingerX = dstX
+            curFingerY = dstY
+            prev.continueStroke(path, 0L, segmentDurationMs, !shouldLift)
+        }
+
+        activeStroke = if (shouldLift) null else stroke
+        gestureInFlight = true
+
+        val ok = dispatchGesture(
+            GestureDescription.Builder().addStroke(stroke).build(),
+            object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) {
+                    gestureInFlight = false
+                    if (active) {
+                        // Brief 45ms pause after lifting for a weapon skill release before pressing again
+                        val delay = if (shouldLift) 45L else 0L
+                        mainHandler.postDelayed({ pumpNextSegment() }, delay)
+                    }
+                }
+
+                override fun onCancelled(gestureDescription: GestureDescription?) {
+                    gestureInFlight = false
+                    activeStroke = null
+                    if (active) {
+                        mainHandler.postDelayed({ pumpNextSegment() }, 80L)
+                    }
+                }
+            },
+            mainHandler
+        )
+
+        if (!ok) {
+            gestureInFlight = false
+            activeStroke = null
+            if (active) {
+                mainHandler.postDelayed({ pumpNextSegment() }, 120L)
+            }
+        }
     }
 }
