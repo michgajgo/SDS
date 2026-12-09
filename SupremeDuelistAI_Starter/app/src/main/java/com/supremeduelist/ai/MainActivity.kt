@@ -1,5 +1,6 @@
 package com.supremeduelist.ai
 
+import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
@@ -29,7 +30,6 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        appContextResolver = contentResolver
         setContent { MotionLabApp() }
     }
 }
@@ -57,7 +57,7 @@ private fun MotionLabApp() {
             error = null
             scope.launch {
                 try {
-                    video = withContext(Dispatchers.IO) { loadVideoInfo(context.contentResolver, uri) }
+                    video = withContext(Dispatchers.IO) { loadVideoInfo(context, uri) }
                 } catch (e: Exception) {
                     error = "영상을 읽지 못했습니다. 다른 영상 파일로 다시 시도해 주세요."
                 } finally {
@@ -134,11 +134,11 @@ private fun MotionLabApp() {
     }
 }
 
-private fun loadVideoInfo(resolver: android.content.ContentResolver, uri: Uri): VideoInfo {
+private fun loadVideoInfo(context: Context, uri: Uri): VideoInfo {
     val retriever = MediaMetadataRetriever()
     return try {
-        retriever.setDataSource(resolver, uri)
-        val name = resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+        retriever.setDataSource(context, uri)
+        val name = context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
             ?.use { cursor ->
                 if (cursor.moveToFirst()) cursor.getString(0) else null
             } ?: "선택한 영상"
