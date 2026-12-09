@@ -8,9 +8,10 @@ internal class HudPad {
     private var last:Pad?=null
     private var yellow=false
     private var lastKey=""
+    private var lastScan=0L
     private var visited=ByteArray(0)
     private var queue=IntArray(0)
-    fun clear(){ last=null }
+    fun clear(){ last=null;lastScan=0L }
     fun detect(p:IntArray,w:Int,h:Int,right:Boolean):Pad? {
         val key="$w:$h:$right"
         if(key!=lastKey){clear();lastKey=key}
@@ -36,6 +37,9 @@ internal class HudPad {
         }
         last?.let { val(x,y,r)=it.pixels(w,h); if(ring(x,y,r,yellow)>0) return it }
         last=null
+        val t=System.currentTimeMillis()
+        if(t-lastScan<350)return null
+        lastScan=t
         if(visited.size!=w*h){visited=ByteArray(w*h);queue=IntArray(w*h)}else visited.fill(0)
         var score=0; var winner:Pad?=null
         val xa=if(right) w/2 else 0; val xb=if(right) w else w/2

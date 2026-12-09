@@ -121,6 +121,7 @@ class LiveCaptureService : Service() {
     private var lastSkillAt = 0L
     private val detector=HudPad()
     private var padMisses=0
+    private var frameBitmap: Bitmap? = null
     private val jumpHold=JumpHold()
     private val padSettings by lazy { PadStore(this) }
     private var hudPixels=IntArray(0)
@@ -267,21 +268,21 @@ class LiveCaptureService : Service() {
             val img = r.acquireLatestImage() ?: return@setOnImageAvailableListener
             try {
                 val now = SystemClock.elapsedRealtime()
-                if (now - lastAnalyzedAt < 64L) return@setOnImageAvailableListener
+                if (now - lastAnalyzedAt < 90L) return@setOnImageAvailableListener
                 lastAnalyzedAt = now
 
                 val plane = img.planes[0]
                 val rowStride = plane.rowStride
                 val pixelStride = plane.pixelStride
-                val rowPadding = rowStride - pixelStride * capW
-                val bmp = Bitmap.createBitmap(capW + rowPadding / pixelStride, capH, Bitmap.Config.ARGB_8888)
+                val fullW = rowStride / pixelStride
+                var bmp = frameBitmap
+                if (bmp == null || bmp.width != fullW || bmp.height != capH) { bmp?.recycle(); bmp = Bitmap.createBitmap(fullW, capH, Bitmap.Config.ARGB_8888); frameBitmap = bmp }
+                plane.buffer.rewind()
                 bmp.copyPixelsFromBuffer(plane.buffer)
-                val cropped = if (bmp.width != capW) {
-                    Bitmap.createBitmap(bmp, 0, 0, capW, capH).also { bmp.recycle() }
-                } else bmp
+                val cropped = if (fullW != capW) Bitmap.createBitmap(bmp, 0, 0, capW, capH) else bmp
 
                 processLiveFrame(cropped, now)
-                cropped.recycle()
+                if (cropped !== bmp) cropped.recycle()
             } finally {
                 img.close()
             }
@@ -437,7 +438,7 @@ class LiveCaptureService : Service() {
     }
 
     private fun stopCapture() {
-        detector.clear();jumpHold.reset()
+        detector.clear();jumpHold.reset();frameBitmap?.recycle();frameBitmap=null
         TouchBridge.instance?.stopStickmanInput()
         seed=null; seedCount=0; weaponRoles=null; lastSkillAt=0
         LiveArenaState.update { it.copy(running = false, autoTouchEnabled = false, myLockedColor=null, enemyLockedColor=null, statusNote = "중지됨") }
