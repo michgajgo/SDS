@@ -104,7 +104,9 @@ private fun MotionLabApp() {
             if (catalogOpen) WeaponCatalog { catalogOpen = false }
 
             Text("Motion Lab & Tactical AI", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
-            Text("스틱맨 윤곽·색상 인식 개선 + 무기별 전술 AI 시뮬레이션", color = Color(0xFFB8C2D2), fontSize = 13.sp)
+            Text("스틱맨 윤곽·색상 인식 + 무기 66종 이미지 매칭 + 전술 AI", color = Color(0xFFB8C2D2), fontSize = 13.sp)
+
+            LivePracticeSection()
 
             Panel("01  녹화 영상 불러오기", "게임이 끝난 뒤 저장한 녹화 영상을 선택하세요.") {
                 Button(onClick = { picker.launch(arrayOf("video/*")) }, modifier = Modifier.fillMaxWidth(), enabled = !loading) {

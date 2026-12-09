@@ -256,21 +256,55 @@ internal fun MotionReview(
     }
 
     if (scene(frame) == "경기") {
-        // Weapon assignment & AI Tactical Decision Preview (V0.8)
         val myWeaponId = edits["myWeapon"]?.toIntOrNull()
         val enemyWeaponId = edits["enemyWeapon"]?.toIntOrNull()
-        val myWeapon = weapons.find { it.id == myWeaponId }
-        val enemyWeapon = weapons.find { it.id == enemyWeaponId }
-
-        Text("AI 전술 판단 시뮬레이션 (V0.8)", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            WeaponChoice("내 무기", myWeapon?.nameKo ?: "선택", weapons) { save("myWeapon", it?.id?.toString()) }
-            WeaponChoice("상대 무기", enemyWeapon?.nameKo ?: "선택", weapons) { save("enemyWeapon", it?.id?.toString()) }
-        }
-
         val meIsFirst = role != "B"
         val myPoint = if (meIsFirst) firstMark.point else secondMark.point
         val enemyPoint = if (meIsFirst) secondMark.point else firstMark.point
+        val myBodyColor = if (meIsFirst) (sampledColorA ?: frame.firstColor) else (sampledColorB ?: frame.secondColor)
+        val enemyBodyColor = if (meIsFirst) (sampledColorB ?: frame.secondColor) else (sampledColorA ?: frame.firstColor)
+
+        val autoMyWeapon = remember(frame.timeMs, myPoint, myBodyColor) {
+            WeaponRecognizer.identifyNearCharacter(context, bitmap, myPoint, myBodyColor)
+        }
+        val autoEnemyWeapon = remember(frame.timeMs, enemyPoint, enemyBodyColor) {
+            WeaponRecognizer.identifyNearCharacter(context, bitmap, enemyPoint, enemyBodyColor)
+        }
+
+        val myWeapon = weapons.find { it.id == myWeaponId } ?: autoMyWeapon?.weapon
+        val enemyWeapon = weapons.find { it.id == enemyWeaponId } ?: autoEnemyWeapon?.weapon
+
+        Text("무기 자동 추정 · AI 전술 판단", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+            listOf(
+                Triple("내 추정 무기", autoMyWeapon, myWeapon),
+                Triple("상대 추정 무기", autoEnemyWeapon, enemyWeapon)
+            ).forEach { (title, match, effective) ->
+                val icon = effective?.let { remember(it.id) { WeaponRecognizer.loadIcon(context, it.id) } }
+                Card(Modifier.weight(1f), colors = CardDefaults.cardColors(containerColor = Color(0xFF1F2633))) {
+                    Row(Modifier.padding(8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (icon != null) Image(icon.asImageBitmap(), effective.nameKo, Modifier.size(28.dp))
+                        Column {
+                            Text(title, fontSize = 10.sp, color = Color(0xFF9CBFFF))
+                            Text(
+                                when {
+                                    match != null -> "${match.weapon.nameKo} (${(match.confidence * 100).roundToInt()}%)"
+                                    effective != null -> "${effective.nameKo} (수동)"
+                                    else -> "미확인"
+                                },
+                                fontSize = 12.sp,
+                                color = Color.White,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            WeaponChoice("내 무기", myWeapon?.nameKo ?: "자동/미지정", weapons) { save("myWeapon", it?.id?.toString()) }
+            WeaponChoice("상대 무기", enemyWeapon?.nameKo ?: "자동/미지정", weapons) { save("enemyWeapon", it?.id?.toString()) }
+        }
         val prevFrame = frames.getOrNull(index - 1)
         var myVx = 0f; var myVy = 0f; var enemyVx = 0f; var enemyVy = 0f
         if (prevFrame != null && scene(prevFrame) == "경기" && frame.timeMs - prevFrame.timeMs == intervalMs) {
