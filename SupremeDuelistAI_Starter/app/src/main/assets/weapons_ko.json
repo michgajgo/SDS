@@ -1,0 +1,684 @@
+{
+  "schemaVersion": 1,
+  "title": "Supreme Duelist Stickman Weapon Catalog",
+  "count": 66,
+  "language": "ko",
+  "note": "사용자 제공 PDF를 바탕으로 정리한 참고 데이터. 등급·충전 시간·스킬 설명은 게임 버전과 출처에 따라 달라질 수 있으며, 실전 영상으로 검증 필요. 무기 성능을 확정 판정값으로 취급하지 말 것.",
+  "sources": [
+    "사용자 제공 supreme-duelist-stickman-weapons.pdf",
+    "https://namu.wiki/w/Supreme%20Duelist%20Stickman/%EB%AC%B4%EA%B8%B0_%EB%AA%A9%EB%A1%9D",
+    "https://supreme-duelist-community-wiki.fandom.com/wiki/Category:Weapons"
+  ],
+  "fields": [
+    "id",
+    "name",
+    "nameKo",
+    "rank",
+    "type",
+    "charge",
+    "skills",
+    "notes"
+  ],
+  "weapons": [
+    {
+      "id": 1,
+      "name": "Sword",
+      "nameKo": "검",
+      "rank": "C",
+      "type": "근접",
+      "charge": "약 3초",
+      "skills": "각도 고정 후 돌진 가속",
+      "notes": "복부 관통 피해가 큼; 스킬 중 후방이 취약"
+    },
+    {
+      "id": 2,
+      "name": "Hammer",
+      "nameKo": "망치",
+      "rank": "B",
+      "type": "근접·회전",
+      "charge": "약 4초",
+      "skills": "가속 회전 후 내리찍기",
+      "notes": "긴 리치와 큰 넉백"
+    },
+    {
+      "id": 3,
+      "name": "Grapple",
+      "nameKo": "작살",
+      "rank": "예외",
+      "type": "근접·발사",
+      "charge": "접촉·회수 후 재사용",
+      "skills": "조이스틱 방향으로 발사해 닿은 곳으로 끌려감",
+      "notes": "지형·적·소환물에 활용 가능"
+    },
+    {
+      "id": 4,
+      "name": "Gun",
+      "nameKo": "권총",
+      "rank": "B",
+      "type": "근접·발사",
+      "charge": "약 3.5초",
+      "skills": "20도 간격 탄환 3발 발사",
+      "notes": "평타는 초당 1발; 지형 관통"
+    },
+    {
+      "id": 5,
+      "name": "Scepter",
+      "nameKo": "요술 지팡이",
+      "rank": "B",
+      "type": "근접·발사·방어",
+      "charge": "약 2.5초",
+      "skills": "빨강 고피해 투사체; 보라 순간이동; 초록 수직 벽",
+      "notes": "벽으로 낙사 방지·동선 차단"
+    },
+    {
+      "id": 6,
+      "name": "Flail",
+      "nameKo": "철퇴",
+      "rank": "E-",
+      "type": "중근거리·회전",
+      "charge": "약 3.5초",
+      "skills": "철구를 공중에 고정해 주변을 밀침",
+      "notes": "사용자 지탱 및 주변 투사체 방해"
+    },
+    {
+      "id": 7,
+      "name": "Bow",
+      "nameKo": "활",
+      "rank": "B",
+      "type": "근접·발사",
+      "charge": "약 3초",
+      "skills": "조준 방향 화살 5발 연사",
+      "notes": "중력 영향·반동 발생"
+    },
+    {
+      "id": 8,
+      "name": "Boomerang",
+      "nameKo": "부메랑",
+      "rank": "B",
+      "type": "근접·투척",
+      "charge": "약 1초",
+      "skills": "오브젝트를 통과하며 왕복 투척",
+      "notes": "복귀 시 강한 넉백; 돌아오면 재사용"
+    },
+    {
+      "id": 9,
+      "name": "Boxing gloves",
+      "nameKo": "권투 장갑",
+      "rank": "B",
+      "type": "근접·발사",
+      "charge": "약 3.5초",
+      "skills": "파랑 전방 연타; 빨강 장갑 2개 발사",
+      "notes": "양손 방어에 유리"
+    },
+    {
+      "id": 10,
+      "name": "Ice Cream",
+      "nameKo": "아이스크림",
+      "rank": "A",
+      "type": "근접·투척",
+      "charge": "약 3.5초",
+      "skills": "눈꽃 발사 후 얼음산 생성",
+      "notes": "투사체 둔화; 직격 추가 피해"
+    },
+    {
+      "id": 11,
+      "name": "Boots",
+      "nameKo": "부츠",
+      "rank": "예외",
+      "type": "근접",
+      "charge": "약 2초",
+      "skills": "조이스틱 방향 고속 돌진",
+      "notes": "점프·체공 우수; 충돌 넉백"
+    },
+    {
+      "id": 12,
+      "name": "Dagger",
+      "nameKo": "단검",
+      "rank": "D",
+      "type": "근접",
+      "charge": "약 4초",
+      "skills": "2단계 연속 대시",
+      "notes": "짧은 리치, 순간 기동력"
+    },
+    {
+      "id": 13,
+      "name": "Guitar",
+      "nameKo": "기타",
+      "rank": "A",
+      "type": "근접·발사·투척",
+      "charge": "약 2초",
+      "skills": "빨강 음파; 보라 슬로우; 초록 공중 부양",
+      "notes": "생존·견제 유틸"
+    },
+    {
+      "id": 14,
+      "name": "Katana",
+      "nameKo": "일본도",
+      "rank": "D",
+      "type": "근접·발사",
+      "charge": "약 4초 이상",
+      "skills": "빨강 전방 돌진; 파랑 조종 가능한 용 소환",
+      "notes": "돌진 관통 피해"
+    },
+    {
+      "id": 15,
+      "name": "Bomb",
+      "nameKo": "폭탄",
+      "rank": "C+",
+      "type": "근접·투척",
+      "charge": "약 2초",
+      "skills": "일반 폭탄 또는 슈퍼 폭탄 투척",
+      "notes": "슈퍼 폭탄은 범위 넉백"
+    },
+    {
+      "id": 16,
+      "name": "Portal gun",
+      "nameKo": "포탈건",
+      "rank": "A",
+      "type": "근접·발사",
+      "charge": "약 0.2초; 포탈 약 6초",
+      "skills": "당김·밀침 포탈 연결",
+      "notes": "투사체 이동 및 위치 교란"
+    },
+    {
+      "id": 17,
+      "name": "Scythe",
+      "nameKo": "대낫",
+      "rank": "A",
+      "type": "근접·발사",
+      "charge": "약 3.5초",
+      "skills": "구체 발사 후 회수하며 적을 끌어옴",
+      "notes": "주변 방어막처럼 활용 가능"
+    },
+    {
+      "id": 18,
+      "name": "Circular saw",
+      "nameKo": "원형 톱",
+      "rank": "C",
+      "type": "근접",
+      "charge": "약 0.5초; 지속 약 2초",
+      "skills": "톱 크기·피해 증가",
+      "notes": "벽·천장 이동; 근거리 지속 피해"
+    },
+    {
+      "id": 19,
+      "name": "Axe",
+      "nameKo": "도끼",
+      "rank": "예외",
+      "type": "근접",
+      "charge": "약 4초",
+      "skills": "점프 후 내리찍어 충격파",
+      "notes": "조준에 따라 충격파 사용 방식 변화"
+    },
+    {
+      "id": 20,
+      "name": "Lance",
+      "nameKo": "창",
+      "rank": "A",
+      "type": "근접·투척",
+      "charge": "약 4초",
+      "skills": "마비 구체 또는 360도 회전",
+      "notes": "큰 리치·히트박스"
+    },
+    {
+      "id": 21,
+      "name": "Sniper",
+      "nameKo": "저격소총",
+      "rank": "B~S+",
+      "type": "발사",
+      "charge": "약 2.5초",
+      "skills": "벽에 튕기는 고속 탄환",
+      "notes": "헤드샷 시 충전; 넓은 맵에 유리"
+    },
+    {
+      "id": 22,
+      "name": "Shield",
+      "nameKo": "방패",
+      "rank": "B",
+      "type": "근접·투척·발사·방어",
+      "charge": "약 3초",
+      "skills": "충격파; 방패 투척; 거대화 돌진",
+      "notes": "방어·복귀·낙하 감속"
+    },
+    {
+      "id": 23,
+      "name": "Gauntlet",
+      "nameKo": "건틀렛",
+      "rank": "B+",
+      "type": "근접·발사·방어",
+      "charge": "약 3.5초",
+      "skills": "반사 방어; 블랙홀; 고화력포; 운석; 시간 둔화",
+      "notes": "공격·방어·제어 복합"
+    },
+    {
+      "id": 24,
+      "name": "Spear",
+      "nameKo": "투창",
+      "rank": "S",
+      "type": "근접·투척·발사",
+      "charge": "보통 수준(미확인)",
+      "skills": "연속 찌르기 또는 창 투척 후 순간이동",
+      "notes": "벽 통과 접근 가능; 실패 시 위험"
+    },
+    {
+      "id": 25,
+      "name": "Laser sword",
+      "nameKo": "광선검",
+      "rank": "A+",
+      "type": "근접·투척·발사",
+      "charge": "미기재",
+      "skills": "에너지 구체; 마비 전기; 부메랑 검",
+      "notes": "스킬 연계 가능"
+    },
+    {
+      "id": 26,
+      "name": "Bazooka",
+      "nameKo": "바주카포",
+      "rank": "S",
+      "type": "근접·투척·발사",
+      "charge": "빠른 편(미확인)",
+      "skills": "추적 후 근접 폭발 투사체",
+      "notes": "재장전 없는 평타; 반동 이동"
+    },
+    {
+      "id": 27,
+      "name": "Pickaxe",
+      "nameKo": "곡괭이",
+      "rank": "B",
+      "type": "근접·투척·발사",
+      "charge": "미기재",
+      "skills": "가시 돌; 피스톤; TNT",
+      "notes": "소환물·지형 활용"
+    },
+    {
+      "id": 28,
+      "name": "Shuriken",
+      "nameKo": "수리검",
+      "rank": "A+",
+      "type": "근접·투척·발사",
+      "charge": "3회 투척 후",
+      "skills": "불꽃 형태 무적 비행·접촉 띄우기",
+      "notes": "기동·회피 특성"
+    },
+    {
+      "id": 29,
+      "name": "Iron hand",
+      "nameKo": "강철 장갑",
+      "rank": "A+",
+      "type": "근접·투척·발사",
+      "charge": "미기재",
+      "skills": "화염 방사; 벽 반사탄; 추진 부스터",
+      "notes": "공격·기동 균형"
+    },
+    {
+      "id": 30,
+      "name": "Paint brush",
+      "nameKo": "붓",
+      "rank": "A",
+      "type": "근접·투척·발사",
+      "charge": "미기재",
+      "skills": "물감으로 구속·임시 벽·중력 상자",
+      "notes": "지형·발판 생성"
+    },
+    {
+      "id": 31,
+      "name": "Battle axe",
+      "nameKo": "전투 도끼",
+      "rank": "S",
+      "type": "근접·투척·발사",
+      "charge": "미기재",
+      "skills": "감전 부메랑; 충격파; 이동 장판",
+      "notes": "부메랑 성능 우수"
+    },
+    {
+      "id": 32,
+      "name": "Arm cannon",
+      "nameKo": "팔 캐논",
+      "rank": "A-~S+",
+      "type": "근접·투척·발사",
+      "charge": "미기재",
+      "skills": "고화력 포탄; 상승 장판; 구속탄",
+      "notes": "높은 화력·넉백"
+    },
+    {
+      "id": 33,
+      "name": "Cards",
+      "nameKo": "카드",
+      "rank": "S",
+      "type": "근접·투척·발사",
+      "charge": "짧은 편(미확인)",
+      "skills": "체공 폭발; 위치 교환; 구속",
+      "notes": "장거리·벽 관통 특성"
+    },
+    {
+      "id": 34,
+      "name": "Staff",
+      "nameKo": "봉",
+      "rank": "B",
+      "type": "근접·투척·발사",
+      "charge": "미기재",
+      "skills": "길게 늘어나는 공격",
+      "notes": "긴 리치와 큰 히트박스"
+    },
+    {
+      "id": 35,
+      "name": "Potion",
+      "nameKo": "물약",
+      "rank": "A",
+      "type": "근접·투척·발사",
+      "charge": "미기재",
+      "skills": "거대화 돌진 또는 독 포션",
+      "notes": "지속 피해; 크기 증가 시 피격 범위도 증가"
+    },
+    {
+      "id": 36,
+      "name": "Crossbow",
+      "nameKo": "석궁",
+      "rank": "C-~B",
+      "type": "근접·투척·발사",
+      "charge": "미기재",
+      "skills": "직선 화살; 6방향 확산탄; 피해 연기",
+      "notes": "투사체 방어에 유리"
+    },
+    {
+      "id": 37,
+      "name": "Harp",
+      "nameKo": "하프",
+      "rank": "A",
+      "type": "근접·투척·발사",
+      "charge": "빠른 편(미확인)",
+      "skills": "폭발 음표; 기절 탄환; 공전 음표",
+      "notes": "빠른 재사용·기절"
+    },
+    {
+      "id": 38,
+      "name": "Lollipop",
+      "nameKo": "막대사탕",
+      "rank": "B",
+      "type": "근접·투척·발사",
+      "charge": "약 2초(추정)",
+      "skills": "돌진 후 붙잡아 넉백; 막히면 고화력 투사체",
+      "notes": "짧은 쿨다운"
+    },
+    {
+      "id": 39,
+      "name": "Lantern",
+      "nameKo": "랜턴",
+      "rank": "A",
+      "type": "근접·투척·발사",
+      "charge": "미기재",
+      "skills": "관통 밀치기탄; 감옥; 추적 결계",
+      "notes": "구속·동선 제한"
+    },
+    {
+      "id": 40,
+      "name": "Blades",
+      "nameKo": "블레이드",
+      "rank": "예외",
+      "type": "근접·투척·발사",
+      "charge": "게이지 충전형",
+      "skills": "양손 블레이드 투척; 완충 시 전기 연결",
+      "notes": "감전·넉백·투사체 반사"
+    },
+    {
+      "id": 41,
+      "name": "Magnet",
+      "nameKo": "자석",
+      "rank": "B",
+      "type": "근접·투척·발사",
+      "charge": "미기재",
+      "skills": "흡입; 당김 후 밀침; 구속 영역",
+      "notes": "상대 움직임 제어"
+    },
+    {
+      "id": 42,
+      "name": "Snowflake",
+      "nameKo": "눈송이",
+      "rank": "A",
+      "type": "근접·투척·발사",
+      "charge": "미기재",
+      "skills": "얼음 장벽 발사",
+      "notes": "넓은 범위·반동"
+    },
+    {
+      "id": 43,
+      "name": "Dual saber",
+      "nameKo": "쌍 광선검",
+      "rank": "A+",
+      "type": "근접·투척·발사",
+      "charge": "짧은 편(미확인)",
+      "skills": "에너지 구체 또는 전방위 마비 전기",
+      "notes": "조작에 따라 형태 전환; 양손 방어"
+    },
+    {
+      "id": 44,
+      "name": "Flashlight",
+      "nameKo": "손전등",
+      "rank": "A",
+      "type": "근접·투척·발사",
+      "charge": "짧은 편(미확인)",
+      "skills": "누적 가속 레이저; 주기적 마비 레이저",
+      "notes": "투사체 밀어내기"
+    },
+    {
+      "id": 45,
+      "name": "Hoverboard",
+      "nameKo": "호버보드",
+      "rank": "S",
+      "type": "근접·투척",
+      "charge": "게이지 소모형",
+      "skills": "탑승 비행 추진; 회전 후 보드 투척",
+      "notes": "연료 소진 후 방패 활용"
+    },
+    {
+      "id": 46,
+      "name": "Shell",
+      "nameKo": "등껍질",
+      "rank": "A",
+      "type": "근접",
+      "charge": "짧은 편(미확인)",
+      "skills": "유도탄; 조종 폭발탄; 직선 투척",
+      "notes": "파랑 탄의 넉백·피해"
+    },
+    {
+      "id": 47,
+      "name": "Light wheel",
+      "nameKo": "빛 바퀴",
+      "rank": "예외",
+      "type": "근접",
+      "charge": "미기재",
+      "skills": "손·발 바퀴로 이동 속도 증가",
+      "notes": "점프 시 큰 상승 기동"
+    },
+    {
+      "id": 48,
+      "name": "Wrench",
+      "nameKo": "렌치",
+      "rank": "A",
+      "type": "근접·원거리",
+      "charge": "최대 2대 소환 유지",
+      "skills": "자동 사격 드론 소환",
+      "notes": "드론을 발판으로 활용"
+    },
+    {
+      "id": 49,
+      "name": "Spring",
+      "nameKo": "스프링",
+      "rank": "B",
+      "type": "근접·원거리",
+      "charge": "미기재",
+      "skills": "늘어나는 타격; 공중 정지 발판; 유탄",
+      "notes": "발판과 투사체 연계"
+    },
+    {
+      "id": 50,
+      "name": "Soap",
+      "nameKo": "비누",
+      "rank": "S",
+      "type": "근접·투척",
+      "charge": "미기재",
+      "skills": "미끄럼 거품; 무적 돌진; 거품 보호막",
+      "notes": "생존·제어 특성"
+    },
+    {
+      "id": 51,
+      "name": "Plasma Guns",
+      "nameKo": "플라즈마 건",
+      "rank": "S",
+      "type": "발사",
+      "charge": "빠른 편(미확인)",
+      "skills": "조준 탄막 또는 양방향 탄막",
+      "notes": "짧은 사거리·높은 연사 피해"
+    },
+    {
+      "id": 52,
+      "name": "Fan",
+      "nameKo": "부채",
+      "rank": "B+",
+      "type": "근접·발사",
+      "charge": "사용 직후 짧은 쿨다운",
+      "skills": "직진 밀치기탄; 지속 넉백 토네이도",
+      "notes": "견제 중심"
+    },
+    {
+      "id": 53,
+      "name": "Yoyo",
+      "nameKo": "요요",
+      "rank": "A",
+      "type": "근접·발사",
+      "charge": "부메랑보다 회수 빠름",
+      "skills": "투척 후 대상 쪽 이동; 자동 타격·반사 영역",
+      "notes": "이동·방어 유틸"
+    },
+    {
+      "id": 54,
+      "name": "Shovel",
+      "nameKo": "삽",
+      "rank": "S",
+      "type": "근접·발사",
+      "charge": "미기재",
+      "skills": "포물선 투사체 3개; 드릴 자세 양방향 발사",
+      "notes": "강한 연속 공격·체공"
+    },
+    {
+      "id": 55,
+      "name": "Umbrella",
+      "nameKo": "우산",
+      "rank": "S",
+      "type": "근접·발사",
+      "charge": "짧은 편(미확인)",
+      "skills": "조종 비행; 물줄기 방어; 회전 타격",
+      "notes": "이동·방어·공격 균형"
+    },
+    {
+      "id": 56,
+      "name": "Atom",
+      "nameKo": "원자",
+      "rank": "B",
+      "type": "근접·발사",
+      "charge": "매우 김",
+      "skills": "피격 부위 거대화; 적 축소; 부양 회전 영역",
+      "notes": "독특한 상태 변화"
+    },
+    {
+      "id": 57,
+      "name": "Slingshot",
+      "nameKo": "새총",
+      "rank": "A+",
+      "type": "발사·투척",
+      "charge": "짧은 편(미확인)",
+      "skills": "방어 고무줄; 유도 로켓; 벽 반사 바위",
+      "notes": "방해·방어 유틸"
+    },
+    {
+      "id": 58,
+      "name": "Tridant",
+      "nameKo": "삼지창",
+      "rank": "S+",
+      "type": "투척·근접·발사",
+      "charge": "약 4초",
+      "skills": "파도 돌진; 물고기 돌진; 적 끌어오는 투척",
+      "notes": "리치·피해·적중률 우수"
+    },
+    {
+      "id": 59,
+      "name": "Rapier",
+      "nameKo": "레이피어",
+      "rank": "A+",
+      "type": "근접·중거리",
+      "charge": "짧은 편(미확인)",
+      "skills": "관통 돌진; 패링 충격파; 빠른 대시",
+      "notes": "공격 무효화·기동"
+    },
+    {
+      "id": 60,
+      "name": "Nunchaku",
+      "nameKo": "쌍절곤",
+      "rank": "A",
+      "type": "근접·중거리",
+      "charge": "긴 편",
+      "skills": "반복 찌르기; 주위 고속 회전",
+      "notes": "피해량 높으나 충전이 김"
+    },
+    {
+      "id": 61,
+      "name": "Snowball",
+      "nameKo": "눈덩이",
+      "rank": "S+",
+      "type": "투척·소환",
+      "charge": "미기재",
+      "skills": "굴러 커지는 눈덩이; 결합 시 눈사람 소환",
+      "notes": "발판·소환 활용"
+    },
+    {
+      "id": 62,
+      "name": "Thunderbolt",
+      "nameKo": "번개",
+      "rank": "A+",
+      "type": "투척·소환",
+      "charge": "미기재",
+      "skills": "조종 번개; 이동하는 먹구름",
+      "notes": "자신에게 맞으면 잠시 멈춤"
+    },
+    {
+      "id": 63,
+      "name": "Basketball",
+      "nameKo": "농구공",
+      "rank": "S",
+      "type": "근접·투척",
+      "charge": "약 2초(해금 조건 있음)",
+      "skills": "방향별 공 투척·충격파·다이빙",
+      "notes": "공수·복귀 균형"
+    },
+    {
+      "id": 64,
+      "name": "Football",
+      "nameKo": "축구공",
+      "rank": "B",
+      "type": "근접·투척",
+      "charge": "대기 충전형",
+      "skills": "골대 소환; 차징 슛",
+      "notes": "벽 반사·반동 점프"
+    },
+    {
+      "id": 65,
+      "name": "Laptop",
+      "nameKo": "노트북",
+      "rank": "B",
+      "type": "근접·특수",
+      "charge": "미기재",
+      "skills": "커서 투척; 포획; 휴지통 넉백",
+      "notes": "투사체·상대 제어"
+    },
+    {
+      "id": 66,
+      "name": "Kunai",
+      "nameKo": "쿠나이",
+      "rank": "A+",
+      "type": "투척",
+      "charge": "미기재",
+      "skills": "던진 위치로 회수·가속 이동",
+      "notes": "상세 스킬 정보 미완전"
+    }
+  ]
+}
