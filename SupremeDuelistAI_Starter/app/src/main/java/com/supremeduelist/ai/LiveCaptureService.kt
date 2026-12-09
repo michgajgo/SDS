@@ -112,6 +112,9 @@ class LiveCaptureService : Service() {
         const val EXTRA_DATA = "resultData"
         private const val CHANNEL_ID = "sds_live_capture"
         private const val NOTIF_ID = 4102
+        // In-process instrumentation can inspect its OWN test surface. No app screen registers
+        // a listener; screen pixels are never logged, written to disk, or sent by the service.
+        @Volatile internal var frameProbe:((Bitmap)->Unit)?=null
     }
 
     private var projection: MediaProjection? = null
@@ -293,6 +296,7 @@ class LiveCaptureService : Service() {
         bitmap.getPixels(hudPixels,0,w,0,0,w,h)
         val right=padSettings.right
         val pad=detector.detect(hudPixels,w,h,right,now)
+        frameProbe?.invoke(bitmap)
         if(pad==null && LiveArenaState.status.value.autoTouchEnabled){
             jumpHold.reset();TouchBridge.instance?.stopStickmanInput()
             LiveArenaState.update { it.copy(myPos=null,enemyPos=null,decision=null,myDetectedWeapon=null,enemyDetectedWeapon=null,

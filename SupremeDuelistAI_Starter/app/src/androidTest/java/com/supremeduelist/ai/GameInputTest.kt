@@ -69,9 +69,13 @@ class GameInputTest {
         val activity=ins.startActivitySync(Intent(ctx,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
         val scene=scene();val events=java.util.Collections.synchronizedList(mutableListOf<E>())
         val origin=IntArray(2);val rect=Rect();var picked=false
+        val frames=java.util.concurrent.atomic.AtomicInteger();val last=java.util.concurrent.atomic.AtomicReference<android.graphics.Bitmap?>()
         try {
+            LiveCaptureService.frameProbe={im->if(frames.incrementAndGet()%6==1)last.set(im.copy(android.graphics.Bitmap.Config.ARGB_8888,false))}
             ins.runOnMainSync {activity.setContentView(object:View(activity){
-                override fun onDraw(c:Canvas){rect.set(0,0,width,height);getLocationOnScreen(origin);c.drawBitmap(scene,null,rect,null)}
+                val clock=android.graphics.Paint().apply {color=0xff468db1.toInt()}
+                override fun onDraw(c:Canvas){rect.set(0,0,width,height);getLocationOnScreen(origin);c.drawBitmap(scene,null,rect,null)
+                    c.drawCircle(width*.46f+(SystemClock.uptimeMillis()/80%30),height*.08f,4f,clock);postInvalidateDelayed(70)}
                 override fun onTouchEvent(e:MotionEvent):Boolean {events.add(E(e.actionMasked,e.rawX,e.rawY,e.eventTime));return true}
             })}
             shell("settings put secure enabled_accessibility_services ${ctx.packageName}/.StickmanTouchService");shell("settings put secure accessibility_enabled 1")
@@ -107,11 +111,17 @@ class GameInputTest {
                 acted=downs.any {hypot(it.x-cx,it.y-cy)<rect.height()*.045f} && es.any {it.a==MotionEvent.ACTION_MOVE && hypot(it.x-cx,it.y-cy)>rect.height()*.055f}
                 SystemClock.sleep(90)
             }
-            assertTrue("No opt-in capture -> pad drag: picked=$picked events=${events.size} state=${LiveArenaState.status.value} input=${TouchBridge.notice.value}",acted)
+            fun keep(bm:android.graphics.Bitmap?,name:String){if(bm!=null){
+                val pipes=ui.executeShellCommandRw("dd of=/data/local/tmp/$name.png")
+                android.os.ParcelFileDescriptor.AutoCloseOutputStream(pipes[1]).use {bm.compress(android.graphics.Bitmap.CompressFormat.PNG,100,it)}
+                android.os.ParcelFileDescriptor.AutoCloseInputStream(pipes[0]).use {it.readBytes()}
+            }}
+            keep(last.get(),"sds-arena-frame");keep(ui.takeScreenshot(),"sds-arena-display")
+            assertTrue("No opt-in capture -> pad drag: picked=$picked frames=${frames.get()} view=$rect origin=${origin.toList()} focused=${ui.rootInActiveWindow?.packageName} events=${events.size} state=${LiveArenaState.status.value} input=${TouchBridge.notice.value}",acted)
             assertTrue("Missing photographed weapons on the live capture: ${LiveArenaState.status.value}",observed)
             android.util.Log.i("SDSProof","MediaProjection -> recognition -> accessibility: ${events.size} events on the displayed arena")
         }finally{
-            LiveArenaState.setAutoTouch(false);ctx.stopService(Intent(ctx,LiveCaptureService::class.java));shell("settings delete secure enabled_accessibility_services")
+            LiveCaptureService.frameProbe=null;LiveArenaState.setAutoTouch(false);ctx.stopService(Intent(ctx,LiveCaptureService::class.java));shell("settings delete secure enabled_accessibility_services")
             ins.runOnMainSync {activity.finish()};ins.waitForIdleSync()
         }
     }

@@ -62,7 +62,8 @@ jobs:
           script: |
             adb shell settings put system accelerometer_rotation 0
             adb shell settings put system user_rotation 1
-            gradle -p SupremeDuelistAI_Starter :app:connectedDebugAndroidTest || { adb logcat -d -s MotionEventInjector AccessibilityManagerService AndroidRuntime SDSInput | tail -80; exit 1; }
+            gradle -p SupremeDuelistAI_Starter :app:connectedDebugAndroidTest || { adb pull /data/local/tmp/sds-arena-frame.png .; adb pull /data/local/tmp/sds-arena-display.png .; adb logcat -d -s AndroidRuntime SDSProof | tail -35; exit 1; }
+            adb pull /data/local/tmp/sds-arena-frame.png .
             adb logcat -d -s SDSProof:I
             adb install -r SupremeDuelistAI_Starter/app/build/outputs/apk/debug/app-debug.apk
             adb shell am start -W -n com.supremeduelist.ai/.MainActivity
@@ -76,3 +77,4 @@ jobs:
           path: |
             SupremeDuelistAI_Starter/app/build/outputs/androidTest-results/connected/debug/**/*.xml
             android-preview.png
+            sds-arena*.png
