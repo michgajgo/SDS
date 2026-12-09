@@ -66,16 +66,19 @@ class GameInputTest {
     @Test fun fullDisplaySharingToTouchReceiver(){
         val ui=ins.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
         fun shell(s:String){android.os.ParcelFileDescriptor.AutoCloseInputStream(ui.executeShellCommand(s)).use {it.readBytes()} }
-        ui.setRotation(UiAutomation.ROTATION_FREEZE_90)
-        val rotate=SystemClock.elapsedRealtime()+4000
-        while(ctx.controlDisplaySize().let{it.first<it.second} && SystemClock.elapsedRealtime()<rotate)SystemClock.sleep(80)
+        // The user's order: open this app upright, share the screen, then play the game sideways.
+        fun turn(rotation:Int,wide:Boolean){ui.setRotation(rotation);val until=SystemClock.elapsedRealtime()+5000
+            while(ctx.controlDisplaySize().let{(it.first>it.second)!=wide} && SystemClock.elapsedRealtime()<until)SystemClock.sleep(80)}
+        turn(UiAutomation.ROTATION_FREEZE_0,false)
         val activity=ins.startActivitySync(Intent(ctx,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        var game:android.app.Activity=activity
+        val sizes=java.util.Collections.synchronizedSet(linkedSetOf<String>())
         val scene=scene();val events=java.util.Collections.synchronizedList(mutableListOf<E>())
         val origin=IntArray(2);val rect=Rect();var picked=false
         val frames=java.util.concurrent.atomic.AtomicInteger();val last=java.util.concurrent.atomic.AtomicReference<android.graphics.Bitmap?>()
         try {
-            LiveCaptureService.frameProbe={im->if(frames.incrementAndGet()%6==1)last.set(im.copy(android.graphics.Bitmap.Config.ARGB_8888,false))}
-            ins.runOnMainSync {activity.setContentView(object:View(activity){
+            LiveCaptureService.frameProbe={im->sizes.add("${im.width}x${im.height}");if(frames.incrementAndGet()%6==1)last.set(im.copy(android.graphics.Bitmap.Config.ARGB_8888,false))}
+            val arena={target:android.app.Activity->target.setContentView(object:View(target){
                 val clock=android.graphics.Paint().apply {color=0xff468db1.toInt()}
                 override fun onDraw(c:Canvas){val scale=min(width.toFloat()/scene.width,height.toFloat()/scene.height)
                     val dw=(scene.width*scale).roundToInt();val dh=(scene.height*scale).roundToInt();val x=(width-dw)/2;val y=(height-dh)/2
@@ -106,6 +109,21 @@ class GameInputTest {
                 if(!clicked)SystemClock.sleep(120)
             }
             assertTrue("Emulator screen-sharing prompt was not approved",clicked)
+            val grant=SystemClock.elapsedRealtime()+6000
+            while(!(picked && LiveArenaState.status.value.running) && SystemClock.elapsedRealtime()<grant)SystemClock.sleep(80)
+            SystemClock.sleep(1200)
+            val upright=sizes.toList()
+            assertTrue("Sharing did not start upright: $upright",upright.any {it.split('x').let {d->d[0].toInt()<d[1].toInt()}})
+            turn(UiAutomation.ROTATION_FREEZE_90,true);ins.waitForIdleSync()
+            val found=SystemClock.elapsedRealtime()+5000
+            while(SystemClock.elapsedRealtime()<found){
+                var resumed:android.app.Activity?=null
+                ins.runOnMainSync {resumed=androidx.test.runner.lifecycle.ActivityLifecycleMonitorRegistry.getInstance()
+                    .getActivitiesInStage(androidx.test.runner.lifecycle.Stage.RESUMED).firstOrNull()}
+                val r=resumed;if(r!=null && r.resources.configuration.orientation==android.content.res.Configuration.ORIENTATION_LANDSCAPE){game=r;break}
+                SystemClock.sleep(80)
+            }
+            ins.runOnMainSync {arena(game)};ins.waitForIdleSync()
             val end=SystemClock.elapsedRealtime()+15000
             var observed=false;var acted=false
             while(SystemClock.elapsedRealtime()<end && !(observed && acted)){
@@ -122,12 +140,13 @@ class GameInputTest {
                 android.os.ParcelFileDescriptor.AutoCloseInputStream(pipes[0]).use {it.readBytes()}
             }}
             keep(last.get(),"sds-arena-frame");keep(ui.takeScreenshot(),"sds-arena-display")
-            assertTrue("No opt-in capture -> pad drag: picked=$picked frames=${frames.get()} view=$rect origin=${origin.toList()} focused=${ui.rootInActiveWindow?.packageName} events=${events.size} state=${LiveArenaState.status.value} input=${TouchBridge.notice.value}",acted)
+            val latest=last.get();assertTrue("Capture stayed upright after the game turned sideways: sizes=$sizes",latest!=null && latest.width>latest.height)
+            assertTrue("No opt-in capture -> pad drag: picked=$picked frames=${frames.get()} view=$rect origin=${origin.toList()} focused=${ui.rootInActiveWindow?.packageName} events=${events.size} state=${LiveArenaState.status.value} input=${TouchBridge.notice.value} sizes=$sizes",acted)
             assertTrue("Missing photographed weapons on the live capture: ${LiveArenaState.status.value}",observed)
-            android.util.Log.i("SDSProof","MediaProjection -> recognition -> accessibility: ${events.size} events on the displayed arena")
+            android.util.Log.i("SDSProof","Upright launch -> sideways arena: capture $sizes, ${events.size} events on the displayed arena")
         }finally{
             LiveCaptureService.frameProbe=null;LiveArenaState.setAutoTouch(false);ctx.stopService(Intent(ctx,LiveCaptureService::class.java));shell("settings delete secure enabled_accessibility_services")
-            ins.runOnMainSync {activity.finish()};ins.waitForIdleSync();ui.setRotation(UiAutomation.ROTATION_UNFREEZE)
+            ins.runOnMainSync {game.finish();if(game!==activity)activity.finish()};ins.waitForIdleSync();ui.setRotation(UiAutomation.ROTATION_UNFREEZE)
         }
     }
     @Suppress("DEPRECATION")
