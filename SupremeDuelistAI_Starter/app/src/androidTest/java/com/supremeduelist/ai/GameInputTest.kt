@@ -66,6 +66,9 @@ class GameInputTest {
     @Test fun fullDisplaySharingToTouchReceiver(){
         val ui=ins.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
         fun shell(s:String){android.os.ParcelFileDescriptor.AutoCloseInputStream(ui.executeShellCommand(s)).use {it.readBytes()} }
+        ui.setRotation(UiAutomation.ROTATION_FREEZE_90)
+        val rotate=SystemClock.elapsedRealtime()+4000
+        while(ctx.controlDisplaySize().let{it.first<it.second} && SystemClock.elapsedRealtime()<rotate)SystemClock.sleep(80)
         val activity=ins.startActivitySync(Intent(ctx,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
         val scene=scene();val events=java.util.Collections.synchronizedList(mutableListOf<E>())
         val origin=IntArray(2);val rect=Rect();var picked=false
@@ -74,8 +77,10 @@ class GameInputTest {
             LiveCaptureService.frameProbe={im->if(frames.incrementAndGet()%6==1)last.set(im.copy(android.graphics.Bitmap.Config.ARGB_8888,false))}
             ins.runOnMainSync {activity.setContentView(object:View(activity){
                 val clock=android.graphics.Paint().apply {color=0xff468db1.toInt()}
-                override fun onDraw(c:Canvas){rect.set(0,0,width,height);getLocationOnScreen(origin);c.drawBitmap(scene,null,rect,null)
-                    c.drawCircle(width*.46f+(SystemClock.uptimeMillis()/80%30),height*.08f,4f,clock);postInvalidateDelayed(70)}
+                override fun onDraw(c:Canvas){val scale=min(width.toFloat()/scene.width,height.toFloat()/scene.height)
+                    val dw=(scene.width*scale).roundToInt();val dh=(scene.height*scale).roundToInt();val x=(width-dw)/2;val y=(height-dh)/2
+                    rect.set(x,y,x+dw,y+dh);getLocationOnScreen(origin);c.drawBitmap(scene,null,rect,null)
+                    c.drawCircle(x+dw*.46f+(SystemClock.uptimeMillis()/80%30),y+dh*.08f,4f,clock);postInvalidateDelayed(70)}
                 override fun onTouchEvent(e:MotionEvent):Boolean {events.add(E(e.actionMasked,e.rawX,e.rawY,e.eventTime));return true}
             })}
             shell("settings put secure enabled_accessibility_services ${ctx.packageName}/.StickmanTouchService");shell("settings put secure accessibility_enabled 1")
@@ -106,7 +111,7 @@ class GameInputTest {
             while(SystemClock.elapsedRealtime()<end && !(observed && acted)){
                 val state=LiveArenaState.status.value
                 observed=observed || state.myPos!=null && state.enemyPos!=null && listOf(state.myDetectedWeapon,state.enemyDetectedWeapon,state.observedEquipment).any {it?.contains("부메랑")==true}
-                val cx=origin[0]+rect.width()*.875f;val cy=origin[1]+rect.height()*.73f
+                val cx=origin[0]+rect.left+rect.width()*.875f;val cy=origin[1]+rect.top+rect.height()*.73f
                 val es=synchronized(events){events.toList()};val downs=es.filter {it.a==MotionEvent.ACTION_DOWN}
                 acted=downs.any {hypot(it.x-cx,it.y-cy)<rect.height()*.045f} && es.any {it.a==MotionEvent.ACTION_MOVE && hypot(it.x-cx,it.y-cy)>rect.height()*.055f}
                 SystemClock.sleep(90)
@@ -122,7 +127,7 @@ class GameInputTest {
             android.util.Log.i("SDSProof","MediaProjection -> recognition -> accessibility: ${events.size} events on the displayed arena")
         }finally{
             LiveCaptureService.frameProbe=null;LiveArenaState.setAutoTouch(false);ctx.stopService(Intent(ctx,LiveCaptureService::class.java));shell("settings delete secure enabled_accessibility_services")
-            ins.runOnMainSync {activity.finish()};ins.waitForIdleSync()
+            ins.runOnMainSync {activity.finish()};ins.waitForIdleSync();ui.setRotation(UiAutomation.ROTATION_UNFREEZE)
         }
     }
     @Suppress("DEPRECATION")
