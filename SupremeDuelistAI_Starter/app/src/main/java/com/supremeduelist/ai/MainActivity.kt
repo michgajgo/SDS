@@ -1,6 +1,7 @@
 package com.supremeduelist.ai
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Bundle
@@ -12,8 +13,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -24,112 +25,92 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
-    override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
-        setContent { MotionLabApp() }
-    }
+    override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); setContent { MotionLabApp() } }
 }
-
-private data class VideoInfo(
-    val name: String,
-    val duration: String,
-    val resolution: String,
-    val preview: android.graphics.Bitmap?
-)
+private data class VideoInfo(val name: String, val duration: String, val resolution: String, val preview: Bitmap?)
 
 @Composable
 private fun MotionLabApp() {
     val context = LocalContext.current
     var video by remember { mutableStateOf<VideoInfo?>(null) }
+    var uriState by remember { mutableStateOf<Uri?>(null) }
+    var result by remember { mutableStateOf<AnalysisResult?>(null) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
-
-    val picker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            loading = true
-            error = null
+            loading = true; error = null; result = null; uriState = uri
             scope.launch {
-                try {
-                    video = withContext(Dispatchers.IO) { loadVideoInfo(context, uri) }
-                } catch (e: Exception) {
-                    error = "영상을 읽지 못했습니다. 다른 영상 파일로 다시 시도해 주세요."
-                } finally {
-                    loading = false
-                }
+                try { video = withContext(Dispatchers.IO) { loadVideoInfo(context, uri) } }
+                catch (e: Exception) { error = "영상을 읽지 못했습니다. 다른 파일로 다시 시도해 주세요." }
+                finally { loading = false }
             }
         }
     }
-
-    MaterialTheme(
-        colorScheme = darkColorScheme(
-            primary = Color(0xFF9CBFFF),
-            background = Color(0xFF10131A),
-            surface = Color(0xFF1A202B)
-        )
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color(0xFF10131A))
-                .verticalScroll(rememberScrollState())
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
+    MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF9CBFFF), background = Color(0xFF10131A), surface = Color(0xFF1A202B))) {
+        Column(Modifier.fillMaxSize().background(Color(0xFF10131A)).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text("SUPREME DUELIST AI", color = Color(0xFF9CBFFF), fontSize = 12.sp, fontWeight = FontWeight.Bold)
             Text("Motion Lab", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-            Text("V0.1 · 경기 영상 분석 시작", color = Color(0xFFB8C2D2), fontSize = 14.sp)
-
-            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF1A202B)), shape = RoundedCornerShape(22.dp)) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("01  영상 불러오기", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                    Text("게임이 끝난 뒤 저장한 영상을 선택하면 파일 정보와 첫 장면을 확인합니다.", color = Color(0xFFB8C2D2))
-                    Button(
-                        onClick = { picker.launch(arrayOf("video/*")) },
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = !loading
-                    ) {
-                        Text(if (loading) "영상 확인 중..." else "기기에서 영상 선택")
+            Text("V0.2 · 프레임 추출 및 위치 후보 탐지", color = Color(0xFFB8C2D2))
+            Panel("01  영상 불러오기", "게임이 끝난 뒤 저장한 녹화 영상을 선택하세요.") {
+                Button(onClick = { picker.launch(arrayOf("video/*")) }, modifier = Modifier.fillMaxWidth(), enabled = !loading) { Text("기기에서 영상 선택") }
+                if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+                error?.let { Text(it, color = Color(0xFFFFB4AB)) }
+            }
+            video?.let { info ->
+                Panel("02  선택한 영상", info.name) {
+                    Text("길이: " + info.duration + "   해상도: " + info.resolution, color = Color(0xFFB8C2D2))
+                    info.preview?.let { Image(it.asImageBitmap(), "영상 첫 프레임", Modifier.fillMaxWidth().heightIn(max = 210.dp)) }
+                    Button(onClick = {
+                        val selected = uriState ?: return@Button
+                        loading = true; error = null
+                        scope.launch {
+                            try { result = analyzeRecordedVideo(context, selected) }
+                            catch (e: Exception) { error = "분석 실패: " + (e.message ?: "알 수 없는 오류") }
+                            finally { loading = false }
+                        }
+                    }, modifier = Modifier.fillMaxWidth(), enabled = !loading) {
+                        Text(if (loading) "프레임 분석 중..." else "프레임 추출 및 캐릭터 탐지 시작")
                     }
-                    if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    error?.let { Text(it, color = Color(0xFFFFB4AB)) }
                 }
             }
-
-            video?.let { info ->
-                Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF1A202B)), shape = RoundedCornerShape(22.dp)) {
-                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("02  선택한 영상", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                        Text(info.name, color = Color(0xFF9CBFFF))
-                        Text("길이  ${info.duration}     해상도  ${info.resolution}", color = Color(0xFFB8C2D2))
-                        info.preview?.let { bitmap ->
-                            Image(
-                                bitmap = bitmap.asImageBitmap(),
-                                contentDescription = "영상 첫 프레임 미리보기",
-                                modifier = Modifier.fillMaxWidth().heightIn(max = 230.dp)
+            result?.let { data ->
+                val cyanHits = data.frames.count { it.cyan != null }
+                val yellowHits = data.frames.count { it.yellow != null }
+                Panel("03  분석 결과", data.frames.size.toString() + "개 프레임 추출 · 약 1초 간격") {
+                    Text("청록색 탐지: " + cyanHits + " / " + data.frames.size + "    노란색 탐지: " + yellowHits + " / " + data.frames.size, color = Color.White)
+                    Text("아래는 처음 12개 프레임입니다. 점은 색상 영역의 추정 중심이며 정확한 인물 인식 결과가 아닐 수 있습니다.", color = Color(0xFFB8C2D2), fontSize = 12.sp)
+                    data.frames.take(12).forEach { frame ->
+                        Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Text((frame.timeMs / 1000).toString() + "초", color = Color(0xFF9CBFFF), fontWeight = FontWeight.Bold)
+                            Image(frame.bitmap.asImageBitmap(), "추출 프레임", Modifier.fillMaxWidth().heightIn(max = 190.dp))
+                            Text(
+                                "청록: " + (frame.cyan?.let { "x " + (it.x * 100).toInt() + "%, y " + (it.y * 100).toInt() + "%" } ?: "미탐지") +
+                                "   노랑: " + (frame.yellow?.let { "x " + (it.x * 100).toInt() + "%, y " + (it.y * 100).toInt() + "%" } ?: "미탐지"),
+                                color = Color(0xFFB8C2D2), fontSize = 11.sp
                             )
                         }
                     }
                 }
             }
+            Panel("04  다음 개발 단계", "이번 버전은 색상 영역 기반의 위치 후보 탐지입니다. 다음에는 캐릭터 윤곽 인식, 위치 수동 보정, 전체 이동 궤적 그래프를 추가합니다.") {}
+            Text("분석은 사용자가 선택한 녹화 영상으로 경기 후 진행합니다. 실시간 게임 조작이나 자동 입력 기능은 포함하지 않습니다.", color = Color(0xFF8792A3), fontSize = 11.sp)
+        }
+    }
+}
 
-            Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF241F30)), shape = RoundedCornerShape(22.dp)) {
-                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("03  다음 개발 단계", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                    Text("다음 버전에서는 원하는 시점의 프레임 추출, 캐릭터 위치 표시, 이동 궤적과 간단한 통계를 추가할 예정입니다.", color = Color(0xFFD4C9E8))
-                }
-            }
-            Text(
-                "분석은 사용자가 선택한 녹화 영상으로 경기 후 진행합니다. 실시간 게임 조작이나 자동 입력 기능은 포함하지 않습니다.",
-                color = Color(0xFF8792A3),
-                fontSize = 11.sp
-            )
+@Composable
+private fun Panel(title: String, description: String, content: @Composable ColumnScope.() -> Unit) {
+    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF1A202B)), shape = RoundedCornerShape(22.dp)) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(title, color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Text(description, color = Color(0xFFB8C2D2))
+            content()
         }
     }
 }
@@ -139,16 +120,12 @@ private fun loadVideoInfo(context: Context, uri: Uri): VideoInfo {
     return try {
         retriever.setDataSource(context, uri)
         val name = context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
-            ?.use { cursor ->
-                if (cursor.moveToFirst()) cursor.getString(0) else null
-            } ?: "선택한 영상"
+            ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null } ?: "선택한 영상"
         val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
         val width = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 0
         val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
         val frame = retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
         val seconds = durationMs / 1000
-        VideoInfo(name, "%d:%02d".format(seconds / 60, seconds % 60), if (width > 0 && height > 0) "${width}×${height}" else "정보 없음", frame)
-    } finally {
-        retriever.release()
-    }
+        VideoInfo(name, "%d:%02d".format(seconds / 60, seconds % 60), if (width > 0 && height > 0) width.toString() + "×" + height else "정보 없음", frame)
+    } finally { retriever.release() }
 }
