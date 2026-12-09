@@ -35,6 +35,7 @@ private data class VideoInfo(val name: String, val duration: String, val resolut
 
 @Composable
 private fun MotionLabApp() {
+    var catalogOpen by remember { mutableStateOf(false) }
     val context = LocalContext.current
     var video by remember { mutableStateOf<VideoInfo?>(null) }
     var uriState by remember { mutableStateOf<Uri?>(null) }
@@ -55,6 +56,8 @@ private fun MotionLabApp() {
     MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF9CBFFF), background = Color(0xFF10131A), surface = Color(0xFF1A202B))) {
         Column(Modifier.fillMaxSize().background(Color(0xFF10131A)).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Text("SUPREME DUELIST AI", color = Color(0xFF9CBFFF), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            OutlinedButton(onClick = { catalogOpen = true }) { Text("무기 도감 열기") }
+            if (catalogOpen) WeaponCatalog { catalogOpen = false }
             Text("Motion Lab", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
             Text("V0.3 · 조작 UI 제외 및 위치 연속성 개선", color = Color(0xFFB8C2D2))
             Panel("01  영상 불러오기", "게임이 끝난 뒤 저장한 녹화 영상을 선택하세요.") {
