@@ -10,6 +10,10 @@ import android.view.MotionEvent
 import android.view.View
 import android.graphics.Canvas
 import android.graphics.Rect
+import android.media.projection.MediaProjectionManager
+import android.media.projection.MediaProjectionConfig
+import androidx.activity.result.contract.ActivityResultContracts
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
@@ -47,6 +51,70 @@ class GameInputTest {
     }
 
     private data class E(val a:Int,val x:Float,val y:Float,val t:Long)
+
+    @Test fun scaledTurnedEquipmentStillBelongsToTheVisibleHand(){
+        for(id in listOf(1,15,22,37)){
+            val im=android.graphics.Bitmap.createBitmap(437,202,android.graphics.Bitmap.Config.ARGB_8888)
+            val canvas=Canvas(im);canvas.drawColor(0xff6aaff5.toInt());val brush=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG or android.graphics.Paint.FILTER_BITMAP_FLAG)
+            brush.color=0xffae0000.toInt();canvas.drawCircle(190f,100f,6f,brush);brush.strokeWidth=5f;canvas.drawLine(190f,102f,211f,102f,brush)
+            val icon=WeaponRecognizer.loadIcon(ctx,id)!!;canvas.rotate(-29f,215f,100f);canvas.drawBitmap(icon,null,Rect(199,84,231,116),brush);icon.recycle()
+            val list=WeaponRecognizer.inspect(ctx,im,Actor(CharacterPoint(190f/437,100f/202),0xae0000),null)
+            assertTrue("rotated equipment $id: ${list.map {it.match.weapon.id to it.grip}}",list.any {it.match.weapon.id==id && it.grip==Grip.FIRST});im.recycle()
+        }
+    }
+
+    @Test fun fullDisplaySharingToTouchReceiver(){
+        val ui=ins.getUiAutomation(UiAutomation.FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)
+        fun shell(s:String){android.os.ParcelFileDescriptor.AutoCloseInputStream(ui.executeShellCommand(s)).use {it.readBytes()} }
+        val activity=ins.startActivitySync(Intent(ctx,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) as MainActivity
+        val scene=scene();val events=java.util.Collections.synchronizedList(mutableListOf<E>())
+        val origin=IntArray(2);val rect=Rect();var picked=false
+        try {
+            ins.runOnMainSync {activity.setContentView(object:View(activity){
+                override fun onDraw(c:Canvas){rect.set(0,0,width,height);getLocationOnScreen(origin);c.drawBitmap(scene,null,rect,null)}
+                override fun onTouchEvent(e:MotionEvent):Boolean {events.add(E(e.actionMasked,e.rawX,e.rawY,e.eventTime));return true}
+            })}
+            shell("settings put secure enabled_accessibility_services ${ctx.packageName}/.StickmanTouchService");shell("settings put secure accessibility_enabled 1")
+            val bind=SystemClock.elapsedRealtime()+8000
+            while(TouchBridge.instance==null && SystemClock.elapsedRealtime()<bind)SystemClock.sleep(50)
+            assertNotNull(TouchBridge.instance);PadStore(ctx).right=true
+            ins.runOnMainSync {
+                val launcher=activity.activityResultRegistry.register("game-frame-check",ActivityResultContracts.StartActivityForResult()){res->
+                    if(res.resultCode==android.app.Activity.RESULT_OK && res.data!=null){
+                        picked=true;ctx.startForegroundService(Intent(ctx,LiveCaptureService::class.java).apply {
+                            putExtra(LiveCaptureService.EXTRA_CODE,res.resultCode);putExtra(LiveCaptureService.EXTRA_DATA,res.data);putExtra("autoControl",true)
+                        })
+                    }
+                }
+                val mgr=activity.getSystemService(MediaProjectionManager::class.java)!!
+                launcher.launch(mgr.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay()))
+            }
+            // Click the system's consent button on this test emulator, just as a user would.
+            var clicked=false;val consent=SystemClock.elapsedRealtime()+10000
+            while(!clicked && SystemClock.elapsedRealtime()<consent){
+                val root=ui.rootInActiveWindow
+                if(root?.packageName=="com.android.systemui")clicked=root.findAccessibilityNodeInfosByViewId("android:id/button1").any {it.isEnabled && it.performAction(AccessibilityNodeInfo.ACTION_CLICK)}
+                if(!clicked)SystemClock.sleep(120)
+            }
+            assertTrue("Emulator screen-sharing prompt was not approved",clicked)
+            val end=SystemClock.elapsedRealtime()+15000
+            var observed=false;var acted=false
+            while(SystemClock.elapsedRealtime()<end && !(observed && acted)){
+                val state=LiveArenaState.status.value
+                observed=observed || state.myPos!=null && state.enemyPos!=null && listOf(state.myDetectedWeapon,state.enemyDetectedWeapon,state.observedEquipment).any {it?.contains("부메랑")==true}
+                val cx=origin[0]+rect.width()*.875f;val cy=origin[1]+rect.height()*.73f
+                val es=synchronized(events){events.toList()};val downs=es.filter {it.a==MotionEvent.ACTION_DOWN}
+                acted=downs.any {hypot(it.x-cx,it.y-cy)<rect.height()*.045f} && es.any {it.a==MotionEvent.ACTION_MOVE && hypot(it.x-cx,it.y-cy)>rect.height()*.055f}
+                SystemClock.sleep(90)
+            }
+            assertTrue("No opt-in capture -> pad drag: picked=$picked events=${events.size} state=${LiveArenaState.status.value} input=${TouchBridge.notice.value}",acted)
+            assertTrue("Missing photographed weapons on the live capture: ${LiveArenaState.status.value}",observed)
+            android.util.Log.i("SDSProof","MediaProjection -> recognition -> accessibility: ${events.size} events on the displayed arena")
+        }finally{
+            LiveArenaState.setAutoTouch(false);ctx.stopService(Intent(ctx,LiveCaptureService::class.java));shell("settings delete secure enabled_accessibility_services")
+            ins.runOnMainSync {activity.finish()};ins.waitForIdleSync()
+        }
+    }
     @Suppress("DEPRECATION")
     @Test fun selectedPadReceivesDragAndSeparateTap() {
         // Instrumentation receiver only. No fixture Activity/permission is shipped in the APK.
@@ -68,6 +136,7 @@ class GameInputTest {
             val bound=SystemClock.elapsedRealtime()+8000
             while(TouchBridge.instance==null && SystemClock.elapsedRealtime()<bound)SystemClock.sleep(50)
             val touch=checkNotNull(TouchBridge.instance){"test accessibility service did not bind"}
+            assertTrue("Android did not load the gesture capability from the installed manifest",touch.serviceInfo.capabilities and android.accessibilityservice.AccessibilityServiceInfo.CAPABILITY_CAN_PERFORM_GESTURES != 0)
             val dm=ctx.getSystemService(Context.DISPLAY_SERVICE) as android.hardware.display.DisplayManager
             val size=Point().also {dm.getDisplay(0).getRealSize(it)}
             val frame=scene();val pixels=IntArray(frame.width*frame.height);frame.getPixels(pixels,0,frame.width,0,0,frame.width,frame.height)

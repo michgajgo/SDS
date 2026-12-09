@@ -1,9 +1,9 @@
 package com.supremeduelist.ai
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -78,8 +78,10 @@ class StickmanTouchService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        TouchBridge.instance = this
-        TouchBridge.setConnected(true)
+        val canTouch=(serviceInfo?.capabilities ?: 0) and AccessibilityServiceInfo.CAPABILITY_CAN_PERFORM_GESTURES != 0
+        TouchBridge.instance = if(canTouch)this else null
+        TouchBridge.setConnected(canTouch)
+        if(!canTouch){LiveArenaState.setAutoTouch(false);TouchBridge.notice.value="접근성은 연결됐지만 시스템이 터치 기능을 허용하지 않았어요."}
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {

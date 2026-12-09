@@ -172,7 +172,7 @@ object AiDecisionEngine {
         }
 
         // 4. Attack / weapon skill release timing
-        val inEffectiveRange = distance in (desiredMin * 0.65f)..(desiredMax * 1.25f)
+        val inEffectiveRange = distance<=desiredMax*1.25f && (myBand!=RangeBand.RANGED || distance>=desiredMin*.50f)
         val shouldReleaseSkill = inEffectiveRange && abs(dy) < 0.20f && !shouldJump
 
         val attackLabel = when {
