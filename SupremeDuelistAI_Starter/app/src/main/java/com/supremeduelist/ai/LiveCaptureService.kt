@@ -128,6 +128,13 @@ class LiveCaptureService : Service() {
     private var workerThread: HandlerThread? = null
     private var workerHandler: Handler? = null
     private var lastAnalyzedAt = 0L
+    private var lastWeaponAt = 0L
+    private var lastSkillAt = 0L
+    private var myEstimate: WeaponMatch? = null
+    private var enemyEstimate: WeaponMatch? = null
+    private var seed: Pair<Int, Int>? = null
+    private var seedCount = 0
+    private var weaponRoles: Pair<Int?, Int?>? = null
     private var prevMe: StickmanCandidate? = null
     private var prevEnemy: StickmanCandidate? = null
     private var prevTime = 0L
@@ -212,9 +219,7 @@ class LiveCaptureService : Service() {
         enemyWeaponVotes.reset()
 
         val dm = resources.displayMetrics
-        val scale = minOf(1f, 384f / maxOf(dm.widthPixels, dm.heightPixels))
-        val capW = (dm.widthPixels * scale).toInt().coerceAtLeast(160)
-        val capH = (dm.heightPixels * scale).toInt().coerceAtLeast(160)
+        val (capW, capH) = analysisSize(dm.widthPixels, dm.heightPixels)
 
         val thread = HandlerThread("sds-live-vision").apply { start() }
         val handler = Handler(thread.looper)
@@ -222,19 +227,52 @@ class LiveCaptureService : Service() {
         workerHandler = handler
 
         proj.registerCallback(object : MediaProjection.Callback() {
+            override fun onCapturedContentResize(width: Int, height: Int) {
+                if (projection === proj) resizeCapture(width, height)
+            }
             override fun onStop() {
                 stopCapture()
                 stopSelf()
             }
         }, handler)
 
-        val reader = ImageReader.newInstance(capW, capH, PixelFormat.RGBA_8888, 2)
+        val reader = captureReader(capW, capH, handler)
         imageReader = reader
+        virtualDisplay = proj.createVirtualDisplay("sds-live-display", capW, capH, dm.densityDpi,
+            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.surface, null, handler)
+        LiveArenaState.update { it.copy(running = true, statusNote = "경기 시작 전 색깔 확인 중") }
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        if (Build.VERSION.SDK_INT < 34) workerHandler?.post {
+            val dm = resources.displayMetrics
+            resizeCapture(dm.widthPixels, dm.heightPixels)
+        }
+    }
+
+    private fun resizeCapture(width: Int, height: Int) {
+        val display = virtualDisplay ?: return
+        val handler = workerHandler ?: return
+        if (width < 1 || height < 1) return
+        val (w,h) = analysisSize(width,height)
+        val old = imageReader ?: return
+        if (w == old.width && h == old.height) return
+        val next = captureReader(w,h,handler)
+        imageReader = next
+        display.resize(w,h,resources.displayMetrics.densityDpi)
+        display.surface = next.surface
+        old.close()
+    }
+
+    private fun captureReader(capW: Int, capH: Int, handler: Handler): ImageReader {
+        val reader = ImageReader.newInstance(capW, capH, PixelFormat.RGBA_8888, 2)
         reader.setOnImageAvailableListener({ r ->
+            if (r !== imageReader) return@setOnImageAvailableListener
             val img = r.acquireLatestImage() ?: return@setOnImageAvailableListener
             try {
                 val now = SystemClock.elapsedRealtime()
-                if (now - lastAnalyzedAt < 140L) return@setOnImageAvailableListener
+                if (now - lastAnalyzedAt < 64L) return@setOnImageAvailableListener
                 lastAnalyzedAt = now
 
                 val plane = img.planes[0]
@@ -254,17 +292,7 @@ class LiveCaptureService : Service() {
             }
         }, handler)
 
-        virtualDisplay = proj.createVirtualDisplay(
-            "sds-live-display",
-            capW,
-            capH,
-            dm.densityDpi,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            reader.surface,
-            null,
-            handler
-        )
-        LiveArenaState.update { it.copy(running = true, statusNote = "경기 시작 전 좌우 색깔 인식 대기 중...") }
+        return reader
     }
 
     private fun processLiveFrame(bitmap: Bitmap, now: Long) {
@@ -281,6 +309,14 @@ class LiveCaptureService : Service() {
             val (a, b) = topPair
             val leftCand = if (a.point.x <= b.point.x) a else b
             val rightCand = if (a.point.x <= b.point.x) b else a
+            val pair = leftCand.rgb to rightCand.rgb
+            val old = seed
+            seedCount = if (old != null && shadeDistance(old.first,pair.first)<.18f && shadeDistance(old.second,pair.second)<.18f) seedCount+1 else 1
+            seed = pair
+            if (seedCount < 3 || shadeDistance(pair.first,pair.second)<.18f) {
+                TouchBridge.instance?.stopStickmanInput()
+                return
+            }
             myColor = if (state.startSideRight) rightCand.rgb else leftCand.rgb
             enemyColor = if (state.startSideRight) leftCand.rgb else rightCand.rgb
             LiveArenaState.update {
@@ -292,35 +328,21 @@ class LiveCaptureService : Service() {
         }
 
         // 2) Throughout combat: identify player vs enemy by LOCKED BODY COLOR (independent of left/right!)
-        val (me, enemy) = when {
-            topPair != null && myColor != null && enemyColor != null -> {
-                val (a, b) = topPair
-                val costAB = rgbDist(a.rgb, myColor) + rgbDist(b.rgb, enemyColor)
-                val costBA = rgbDist(b.rgb, myColor) + rgbDist(a.rgb, enemyColor)
-
-                // Add gentle motion tie-breaker only if both colors are nearly identical
-                val motionBias = if (prevMe != null && prevEnemy != null && abs(costAB - costBA) < 40) {
-                    val stayDist = hypot(a.point.x - prevMe!!.point.x, a.point.y - prevMe!!.point.y) +
-                        hypot(b.point.x - prevEnemy!!.point.x, b.point.y - prevEnemy!!.point.y)
-                    val swapDist = hypot(b.point.x - prevMe!!.point.x, b.point.y - prevMe!!.point.y) +
-                        hypot(a.point.x - prevEnemy!!.point.x, a.point.y - prevEnemy!!.point.y)
-                    if (swapDist + 0.04f < stayDist) 60 else -60
-                } else 0
-
-                if (costBA + motionBias < costAB) b to a else a to b
-            }
-            // If only 1 stickman is visible, still identify who it is by locked color!
-            cands.isNotEmpty() && myColor != null && enemyColor != null -> {
-                val best = cands.first()
-                if (rgbDist(best.rgb, myColor) <= rgbDist(best.rgb, enemyColor)) best to null else null to best
-            }
-            else -> null to null
+        val roles = myColor to enemyColor
+        if (roles != weaponRoles) {
+            myEstimate=null; enemyEstimate=null; prevMe=null; prevEnemy=null
+            myWeaponVotes.reset(); enemyWeaponVotes.reset(); lastWeaponAt=0; weaponRoles=roles
         }
-
-        val rawMyWeapon = WeaponRecognizer.identifyNearCharacter(this, bitmap, me?.point, myColor ?: me?.rgb)
-        val rawEnemyWeapon = WeaponRecognizer.identifyNearCharacter(this, bitmap, enemy?.point, enemyColor ?: enemy?.rgb)
-        val autoMyWeapon = myWeaponVotes.update(rawMyWeapon)
-        val autoEnemyWeapon = enemyWeaponVotes.update(rawEnemyWeapon)
+        val me = if(myColor!=null && enemyColor!=null) colorTarget(cands,myColor,enemyColor,prevMe) else null
+        val enemy = if(myColor!=null && enemyColor!=null) colorTarget(cands,enemyColor,myColor,prevEnemy) else null
+        if (now-lastWeaponAt >= 250L) {
+            lastWeaponAt=now
+            val a=WeaponRecognizer.identifyNearCharacter(this,bitmap,me?.point,me?.rgb,enemy?.point)
+            val b=WeaponRecognizer.identifyNearCharacter(this,bitmap,enemy?.point,enemy?.rgb,me?.point)
+            myEstimate=myWeaponVotes.update(a).takeIf { a!=null }
+            enemyEstimate=enemyWeaponVotes.update(b).takeIf { b!=null }
+        }
+        val autoMyWeapon=myEstimate.takeIf { me!=null }; val autoEnemyWeapon=enemyEstimate.takeIf { enemy!=null }
 
         val myWeapon = weapons.find { it.id == state.myWeaponId } ?: autoMyWeapon?.weapon
         val enemyWeapon = weapons.find { it.id == state.enemyWeaponId } ?: autoEnemyWeapon?.weapon
@@ -331,8 +353,8 @@ class LiveCaptureService : Service() {
         val enVx = if (enemy != null && prevEnemy != null) (enemy.point.x - prevEnemy!!.point.x) / dtSec else 0f
         val enVy = if (enemy != null && prevEnemy != null) (enemy.point.y - prevEnemy!!.point.y) / dtSec else 0f
 
-        if (me != null) prevMe = me
-        if (enemy != null) prevEnemy = enemy
+        prevMe = me
+        prevEnemy = enemy
         prevTime = now
 
         val decision = AiDecisionEngine.decide(
@@ -372,13 +394,19 @@ class LiveCaptureService : Service() {
             )
         }
 
-        if (state.autoTouchEnabled && me != null && enemy != null) {
+        if (LiveArenaState.status.value.autoTouchEnabled && me != null && enemy != null) {
+            val cooldown = ((myWeapon?.estimatedChargeSec ?: 1.2f)*1000).toLong().coerceIn(450L,15000L)
+            val release = decision.shouldReleaseSkill && now-lastSkillAt >= cooldown
+            if(release) lastSkillAt=now
+            val aimX=(enemy.point.x-me.point.x+enVx.coerceIn(-1f,1f)*.08f)*bitmap.width/bitmap.height
+            val aimY=enemy.point.y-me.point.y+enVy.coerceIn(-1f,1f)*.08f
+            val aimLength=hypot(aimX,aimY).coerceAtLeast(.01f)
             TouchBridge.instance?.updateStickmanTarget(
                 centerXNorm = state.joyCenterX,
                 centerYNorm = state.joyCenterY,
-                joyX = decision.joyX,
-                joyY = decision.joyY,
-                releaseSkillNow = decision.shouldReleaseSkill
+                joyX = if(release) aimX/aimLength else decision.joyX,
+                joyY = if(release) aimY/aimLength else decision.joyY,
+                releaseSkillNow = release
             )
         } else {
             TouchBridge.instance?.stopStickmanInput()
@@ -401,7 +429,8 @@ class LiveCaptureService : Service() {
 
     private fun stopCapture() {
         TouchBridge.instance?.stopStickmanInput()
-        LiveArenaState.update { it.copy(running = false, autoTouchEnabled = false, statusNote = "중지됨") }
+        seed=null; seedCount=0; weaponRoles=null; lastSkillAt=0
+        LiveArenaState.update { it.copy(running = false, autoTouchEnabled = false, myLockedColor=null, enemyLockedColor=null, statusNote = "중지됨") }
         virtualDisplay?.release()
         virtualDisplay = null
         imageReader?.close()

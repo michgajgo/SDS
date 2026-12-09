@@ -119,7 +119,8 @@ object WeaponRecognizer {
         context: Context,
         frame: Bitmap,
         point: CharacterPoint?,
-        bodyColor: Int?
+        bodyColor: Int?,
+        opponent: CharacterPoint? = null
     ): WeaponMatch? {
         if (point == null) return null
         val sigs = ensureSignatures(context)
@@ -152,10 +153,18 @@ object WeaponRecognizer {
         frame.getPixels(pixels, 0, cropW, x0, y0, cropW, cropH)
 
         var totalMask = 0
+        val ex = opponent?.let { (it.x*w).toInt() } ?: 0
+        val ey = opponent?.let { (it.y*h).toInt() } ?: 0
         for (y in 0 until cropH) {
             val rowOff = y * cropW
             for (x in 0 until cropW) {
                 val idx = rowOff + x
+                if (opponent != null) {
+                    val px=x0+x; val py=y0+y
+                    val own=(px-cx)*(px-cx)+(py-cy)*(py-cy)
+                    val other=(px-ex)*(px-ex)+(py-ey)*(py-ey)
+                    if (other <= own) continue
+                }
                 val c = pixels[idx] and 0xFFFFFF
                 rgbBuf[idx] = c
 
@@ -186,13 +195,8 @@ object WeaponRecognizer {
         if (totalMask < 14) return null
 
         // Keep the largest connected component (the actual held weapon) to reject stray stage particles
-        val largestCluster = extractLargestComponent(mask, cropW, cropH)
-        val activeIndices = if (largestCluster.size >= 12) largestCluster else {
-            val all = IntArray(totalMask)
-            var k = 0
-            for (i in mask.indices) if (mask[i]) all[k++] = i
-            all
-        }
+        val activeIndices = extractLargestComponent(mask, cropW, cropH,cx-x0,cy-y0)
+        if (activeIndices.size < 12) return null
 
         val queryFeat = buildFeatureFromPixels(activeIndices, cropW, rgbBuf) ?: return null
 
@@ -204,7 +208,7 @@ object WeaponRecognizer {
         scored.sortByDescending { it.second }
 
         val best = scored.firstOrNull() ?: return null
-        if (best.second < 0.40f) return null
+        if (best.second < 0.60f || best.second - (scored.getOrNull(1)?.second ?: 0f) < .012f) return null
 
         val top3 = scored.take(3).map { it.first.weapon to it.second }
         return WeaponMatch(
@@ -215,10 +219,11 @@ object WeaponRecognizer {
         )
     }
 
-    private fun extractLargestComponent(mask: BooleanArray, w: Int, h: Int): IntArray {
+    private fun extractLargestComponent(mask: BooleanArray, w: Int, h: Int, x: Int, y: Int): IntArray {
         val visited = BooleanArray(mask.size)
         val queue = IntArray(mask.size)
         var bestCluster = IntArray(0)
+        var bestWeight = 0f
 
         for (start in mask.indices) {
             if (!mask[start] || visited[start]) continue
@@ -249,7 +254,15 @@ object WeaponRecognizer {
                     queue[tail++] = cur + w
                 }
             }
-            if (tail > bestCluster.size) {
+            if(tail < 12 || tail > mask.size*.38f) continue
+            var nearest = Int.MAX_VALUE
+            for (k in 0 until tail) {
+                val dx=queue[k]%w-x; val dy=queue[k]/w-y
+                nearest=minOf(nearest,dx*dx+dy*dy)
+            }
+            val weight=sqrt(tail.toFloat())/(1f+nearest/(.015f*w*h))
+            if (weight > bestWeight) {
+                bestWeight=weight
                 bestCluster = queue.copyOf(tail)
             }
         }

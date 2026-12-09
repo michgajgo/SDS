@@ -31,7 +31,7 @@ jobs:
         with:
           gradle-version: '9.6.0'
       - name: Build debug APK
-        run: gradle -p SupremeDuelistAI_Starter :app:assembleDebug --stacktrace
+        run: gradle -p SupremeDuelistAI_Starter :app:testDebugUnitTest :app:assembleDebug --stacktrace
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:

@@ -44,6 +44,9 @@ class StickmanTouchService : AccessibilityService() {
     @Volatile private var targetJoyX = 0f
     @Volatile private var targetJoyY = 0f
     @Volatile private var pendingReleaseSkill = false
+    private var releaseX=0f
+    private var releaseY=0f
+    private var targetTime=0L
 
     private var activeStroke: GestureDescription.StrokeDescription? = null
     private var curFingerX = 0f
@@ -78,18 +81,11 @@ class StickmanTouchService : AccessibilityService() {
      * Reads the REAL current display size (correctly reflecting LANDSCAPE when the game is open).
      */
     private fun currentScreenSize(): Pair<Int, Int> {
-        val wm = getSystemService(WindowManager::class.java)
-        if (wm != null) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                val b = wm.maximumWindowMetrics.bounds
-                if (b.width() > 0 && b.height() > 0) return b.width() to b.height()
-            } else {
-                val pt = Point()
-                @Suppress("DEPRECATION")
-                wm.defaultDisplay?.getRealSize(pt)
-                if (pt.x > 0 && pt.y > 0) return pt.x to pt.y
-            }
-        }
+        val display = getSystemService(android.hardware.display.DisplayManager::class.java)?.getDisplay(android.view.Display.DEFAULT_DISPLAY)
+        val pt=Point()
+        @Suppress("DEPRECATION")
+        display?.getRealSize(pt)
+        if(pt.x>0 && pt.y>0) return pt.x to pt.y
         val dm = resources.displayMetrics
         return dm.widthPixels to dm.heightPixels
     }
@@ -101,11 +97,16 @@ class StickmanTouchService : AccessibilityService() {
         joyY: Float,
         releaseSkillNow: Boolean
     ) {
+        if(Looper.myLooper()!=Looper.getMainLooper()) {
+            mainHandler.post { updateStickmanTarget(centerXNorm,centerYNorm,joyX,joyY,releaseSkillNow) }; return
+        }
+        if(!LiveArenaState.status.value.autoTouchEnabled) return
+        targetTime=android.os.SystemClock.elapsedRealtime()
         targetCenterXNorm = centerXNorm.coerceIn(0.06f, 0.94f)
         targetCenterYNorm = centerYNorm.coerceIn(0.15f, 0.92f)
         targetJoyX = joyX.coerceIn(-1f, 1f)
         targetJoyY = joyY.coerceIn(-1f, 1f)
-        if (releaseSkillNow) pendingReleaseSkill = true
+        if (releaseSkillNow) { pendingReleaseSkill = true; releaseX=joyX; releaseY=joyY }
 
         if (!active) {
             active = true
@@ -116,9 +117,10 @@ class StickmanTouchService : AccessibilityService() {
     }
 
     fun stopStickmanInput() {
+        if(Looper.myLooper()!=Looper.getMainLooper()) { mainHandler.post { stopStickmanInput() }; return }
         active = false
         pendingReleaseSkill = false
-        mainHandler.post {
+        if (!gestureInFlight) {
             val prev = activeStroke
             activeStroke = null
             if (prev != null && !gestureInFlight) {
@@ -156,15 +158,16 @@ class StickmanTouchService : AccessibilityService() {
 
     private fun pumpNextSegment() {
         if (!active || gestureInFlight) return
+        if (!LiveArenaState.status.value.autoTouchEnabled || android.os.SystemClock.elapsedRealtime()-targetTime>350L) { stopStickmanInput(); return }
 
         val (w, h) = currentScreenSize()
         val centerX = (targetCenterXNorm * w).coerceIn(30f, w - 30f)
         val centerY = (targetCenterYNorm * h).coerceIn(30f, h - 30f)
         // Use 16% of the shorter screen dimension (~170-230px on Galaxy) so the joystick clears its deadzone cleanly
-        val radius = (min(w, h) * 0.165f).coerceIn(130f, 270f)
+        val radius = min(w, h) * 0.165f
 
-        val rawX = targetJoyX
-        val rawY = targetJoyY
+        val rawX = if(pendingReleaseSkill) releaseX else targetJoyX
+        val rawY = if(pendingReleaseSkill) releaseY else targetJoyY
         val mag = hypot(rawX, rawY)
         val (nx, ny) = if (mag > 0.05f) {
             val clampedMag = min(1f, mag)
@@ -182,7 +185,7 @@ class StickmanTouchService : AccessibilityService() {
         if (pendingReleaseSkill) pendingReleaseSkill = false
 
         val prev = activeStroke
-        val segmentDurationMs = 95L
+        val segmentDurationMs = 64L
 
         val stroke = if (prev == null) {
             holdStartTimeMs = now
@@ -215,7 +218,7 @@ class StickmanTouchService : AccessibilityService() {
                         // Brief 45ms pause after lifting for a weapon skill release before pressing again
                         val delay = if (shouldLift) 45L else 0L
                         mainHandler.postDelayed({ pumpNextSegment() }, delay)
-                    }
+                    } else stopStickmanInput()
                 }
 
                 override fun onCancelled(gestureDescription: GestureDescription?) {

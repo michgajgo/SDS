@@ -13,8 +13,8 @@ android {
         applicationId = "com.supremeduelist.ai"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.1.0"
+        versionCode = 4
+        versionName = "1.5.0-beta.1"
     }
     buildFeatures { compose = true }
     compileOptions {
@@ -23,6 +23,7 @@ android {
     }
 }
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     implementation("androidx.activity:activity-compose:1.13.0")
     val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
     implementation(composeBom)

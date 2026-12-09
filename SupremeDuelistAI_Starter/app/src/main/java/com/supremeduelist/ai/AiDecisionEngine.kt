@@ -147,6 +147,12 @@ object AiDecisionEngine {
         }
         val desiredMax = myBand.idealMaxDist
 
+        val closing = -(s.enemyVelocityX-s.myVelocityX).coerceIn(-1.8f,1.8f) * (if(enemyOnRight) 1f else -1f)
+        if (closing > .22f && abs(dx)-closing*.20f < desiredMin && abs(dy)<.15f) {
+            return AiDecision("접근 경로에서 이탈", "회피 도약", "회피 우선",
+                "두 캐릭터의 상대 속도로 근접 충돌을 예상해 뒤로 물러나요.", if(enemyOnRight) -.92f else .92f, -.88f,true,false)
+        }
+
         val (moveLabel, joyX) = when {
             distance > desiredMax -> (if (enemyOnRight) "오른쪽 접근" else "왼쪽 접근") to (if (enemyOnRight) 0.95f else -0.95f)
             distance < desiredMin -> (if (enemyOnRight) "왼쪽 거리 벌리기" else "오른쪽 거리 벌리기") to (if (enemyOnRight) -0.85f else 0.85f)
@@ -155,22 +161,18 @@ object AiDecisionEngine {
 
         // 3. Active vertical / jump judgment (Supreme Duelist uses joystick UP to jump)
         val enemyClosingFast = (enemyOnRight && s.enemyVelocityX < -0.14f) || (!enemyOnRight && s.enemyVelocityX > 0.14f)
-        val stuckOnObstacle = distance > 0.16f && abs(s.myVelocityX) < 0.045f && abs(s.myVelocityY) < 0.06f
-        val periodicHop = s.nowMs > 0L && distance < 0.34f && ((s.nowMs / 350L) % 5L == 0L)
+        val stuckOnObstacle = distance > desiredMax && abs(s.myVelocityX) < 0.045f && abs(s.myVelocityY) < 0.06f && s.nowMs % 750L < 170L
 
         val (jumpLabel, joyY, shouldJump) = when {
             dy < -0.07f -> Triple("상승 추격 점프", -0.95f, true)
             enemyClosingFast && distance < 0.22f -> Triple("돌진 회피 점프", -0.95f, true)
             stuckOnObstacle -> Triple("장애물 넘기 점프", -1.0f, true)
-            periodicHop -> Triple("점프 공격 도약", -0.90f, true)
             else -> Triple("지상 교전", -0.12f, false)
         }
 
         // 4. Attack / weapon skill release timing
         val inEffectiveRange = distance in (desiredMin * 0.65f)..(desiredMax * 1.25f)
-        val chargeCycleMs = ((s.myWeapon?.estimatedChargeSec ?: 1.8f) * 1000f).toLong().coerceIn(900L, 4000L)
-        val skillWindow = s.nowMs > 0L && (s.nowMs % chargeCycleMs) < 260L
-        val shouldReleaseSkill = inEffectiveRange && abs(dy) < 0.20f && skillWindow
+        val shouldReleaseSkill = inEffectiveRange && abs(dy) < 0.20f && !shouldJump
 
         val attackLabel = when {
             shouldReleaseSkill -> "${s.myWeapon?.nameKo ?: "무기"} 스킬·공격 발동"
