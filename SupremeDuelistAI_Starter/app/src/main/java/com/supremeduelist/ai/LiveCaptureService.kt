@@ -120,6 +120,7 @@ class LiveCaptureService : Service() {
     private var lastWeaponAt = 0L
     private var lastSkillAt = 0L
     private val detector=HudPad()
+    private var padMisses=0
     private val jumpHold=JumpHold()
     private val padSettings by lazy { PadStore(this) }
     private var hudPixels=IntArray(0)
@@ -294,10 +295,13 @@ class LiveCaptureService : Service() {
         if(hudPixels.size!=w*h)hudPixels=IntArray(w*h)
         bitmap.getPixels(hudPixels,0,w,0,0,w,h)
         val right=padSettings.right
-        val pad=detector.detect(hudPixels,w,h,right)
+        val found=detector.detect(hudPixels,w,h,right)
+        padMisses=if(found==null) padMisses+1 else 0
+        val guessed=found==null && padMisses>=3
+        val pad=found ?: if(guessed) (if(w>=h) Pad(if(right) .875f else .125f,.73f,.13f) else Pad(if(right) .872f else .128f,.555f,.06f)) else null
         if(pad==null && LiveArenaState.status.value.autoTouchEnabled){
             jumpHold.reset();TouchBridge.instance?.stopStickmanInput()
-            LiveArenaState.update { it.copy(myPos=null,enemyPos=null,decision=null,statusNote="${if(right) "오른쪽" else "왼쪽"} 조이스틱 탐색 중 · 입력 대기") };return
+            LiveArenaState.update { it.copy(myPos=null,enemyPos=null,decision=null,statusNote="${if(right) "오른쪽" else "왼쪽"} 조이스틱 탐색 중") };return
         }
         val cands = findStickmanCandidates(bitmap).filter { c -> pad==null || minOf(hypot((c.point.x-pad.x)*w,(c.point.y-pad.y)*h),hypot((c.point.x-(1f-pad.x))*w,(c.point.y-pad.y)*h))>pad.r*minOf(w,h)*1.15f }.take(12)
         var state = LiveArenaState.status.value

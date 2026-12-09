@@ -178,7 +178,7 @@ class StickmanTouchService : AccessibilityService() {
 
     private fun pumpNextSegment() {
         if (!active || gestureInFlight) return
-        if (!LiveArenaState.status.value.autoTouchEnabled || android.os.SystemClock.elapsedRealtime()-targetTime>350L) { stopStickmanInput(); return }
+        if (!LiveArenaState.status.value.autoTouchEnabled || android.os.SystemClock.elapsedRealtime()-targetTime>1200L) { stopStickmanInput(); return }
 
         val (w, h) = currentScreenSize()
         val pad=targetPad ?: return

@@ -77,7 +77,7 @@ internal fun LivePracticeSection() {
 
     Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF1A202B)), shape = RoundedCornerShape(22.dp)) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("실시간 AI 자율 연습실 · V1.5 베타 3", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Text("실시간 AI 자율 연습실 · V1.5 베타 4", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             Text("조종할 쪽을 선택하세요. 게임 화면에서 조이스틱을 찾으면 중심을 누르고 방향을 밀어요.",color=Color.White)
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 for(right in listOf(false,true)) FilterChip(selected=padRight==right,onClick={
