@@ -296,6 +296,14 @@ internal fun MotionReview(
                                 color = Color.White,
                                 fontWeight = FontWeight.Medium
                             )
+                            if (match != null && match.shapeClass.isNotEmpty()) {
+                                val topText = match.topCandidates.drop(1).joinToString(", ") { it.first.nameKo }
+                                Text(
+                                    if (topText.isNotEmpty()) "${match.shapeClass} · 후보: $topText" else match.shapeClass,
+                                    fontSize = 10.sp,
+                                    color = Color(0xFFA0AEC0)
+                                )
+                            }
                         }
                     }
                 }

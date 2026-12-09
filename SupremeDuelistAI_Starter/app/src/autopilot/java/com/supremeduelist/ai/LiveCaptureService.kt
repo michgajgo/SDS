@@ -29,13 +29,19 @@ import kotlin.math.hypot
 data class LiveStatus(
     val running: Boolean = false,
     val autoTouchEnabled: Boolean = false,
-    val mySideRight: Boolean = true,
+    val startSideRight: Boolean = true,
+    val myLockedColor: Int? = null,
+    val enemyLockedColor: Int? = null,
     val joyCenterX: Float = 0.85f,
     val joyCenterY: Float = 0.78f,
     val myPos: CharacterPoint? = null,
     val enemyPos: CharacterPoint? = null,
     val myDetectedWeapon: String? = null,
+    val myWeaponClass: String? = null,
+    val myWeaponTop3: String? = null,
     val enemyDetectedWeapon: String? = null,
+    val enemyWeaponClass: String? = null,
+    val enemyWeaponTop3: String? = null,
     val decision: AiDecision? = null,
     val latencyMs: Long = 0L,
     val myWeaponId: Int? = null,
@@ -59,8 +65,42 @@ object LiveArenaState {
         _status.value = _status.value.copy(myWeaponId = myId, enemyWeaponId = enemyId)
     }
 
-    fun setSideAndJoy(mySideRight: Boolean, joyX: Float, joyY: Float) {
-        _status.value = _status.value.copy(mySideRight = mySideRight, joyCenterX = joyX, joyCenterY = joyY)
+    fun setStartSideAndJoy(startSideRight: Boolean, joyX: Float, joyY: Float) {
+        _status.value = _status.value.copy(
+            startSideRight = startSideRight,
+            joyCenterX = joyX,
+            joyCenterY = joyY,
+            myLockedColor = null,
+            enemyLockedColor = null
+        )
+    }
+
+    fun swapLockedColors() {
+        val cur = _status.value
+        _status.value = cur.copy(
+            myLockedColor = cur.enemyLockedColor,
+            enemyLockedColor = cur.myLockedColor,
+            myDetectedWeapon = cur.enemyDetectedWeapon,
+            enemyDetectedWeapon = cur.myDetectedWeapon,
+            myWeaponClass = cur.enemyWeaponClass,
+            enemyWeaponClass = cur.myWeaponClass,
+            myWeaponTop3 = cur.enemyWeaponTop3,
+            enemyWeaponTop3 = cur.myWeaponTop3
+        )
+    }
+
+    fun resetLockedColors() {
+        _status.value = _status.value.copy(
+            myLockedColor = null,
+            enemyLockedColor = null,
+            myDetectedWeapon = null,
+            enemyDetectedWeapon = null,
+            myWeaponClass = null,
+            enemyWeaponClass = null,
+            myWeaponTop3 = null,
+            enemyWeaponTop3 = null,
+            statusNote = "경기 시작 전 좌우 색깔을 다시 읽는 중..."
+        )
     }
 }
 
@@ -83,6 +123,8 @@ class LiveCaptureService : Service() {
     private var prevMe: StickmanCandidate? = null
     private var prevEnemy: StickmanCandidate? = null
     private var prevTime = 0L
+    private val myWeaponVotes = WeaponVoteTracker()
+    private val enemyWeaponVotes = WeaponVoteTracker()
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -135,7 +177,7 @@ class LiveCaptureService : Service() {
         }
         val notif = builder
             .setContentTitle("Supreme Duelist AI 실행 중")
-            .setContentText("실시간 화면 인식 · 알림에서 즉시 중지할 수 있어요.")
+            .setContentText("색깔 기반 실시간 추적 · 알림에서 즉시 중지할 수 있어요.")
             .setSmallIcon(android.R.drawable.ic_media_play)
             .setContentIntent(openPending)
             .addAction(Notification.Action.Builder(null, "즉시 중지", stopPending).build())
@@ -158,6 +200,8 @@ class LiveCaptureService : Service() {
             return
         }
         projection = proj
+        myWeaponVotes.reset()
+        enemyWeaponVotes.reset()
 
         val dm = resources.displayMetrics
         val scale = minOf(1f, 384f / maxOf(dm.widthPixels, dm.heightPixels))
@@ -182,7 +226,7 @@ class LiveCaptureService : Service() {
             val img = r.acquireLatestImage() ?: return@setOnImageAvailableListener
             try {
                 val now = SystemClock.elapsedRealtime()
-                if (now - lastAnalyzedAt < 150L) return@setOnImageAvailableListener
+                if (now - lastAnalyzedAt < 140L) return@setOnImageAvailableListener
                 lastAnalyzedAt = now
 
                 val plane = img.planes[0]
@@ -212,36 +256,64 @@ class LiveCaptureService : Service() {
             null,
             handler
         )
-        LiveArenaState.update { it.copy(running = true, statusNote = "실시간 화면 인식 중") }
+        LiveArenaState.update { it.copy(running = true, statusNote = "경기 시작 전 좌우 색깔 인식 대기 중...") }
     }
 
     private fun processLiveFrame(bitmap: Bitmap, now: Long) {
         val cands = findStickmanCandidates(bitmap).take(12)
-        val state = LiveArenaState.status.value
+        var state = LiveArenaState.status.value
         val weapons = WeaponRepository.load(this)
 
         val topPair = pickTwoStickmen(cands)
-        val (me, enemy) = if (topPair == null) {
-            null to null
-        } else {
+        var myColor = state.myLockedColor
+        var enemyColor = state.enemyLockedColor
+
+        // 1) Pre-match / initial color lock: read left & right stickman colors once and lock them!
+        if (topPair != null && (myColor == null || enemyColor == null)) {
             val (a, b) = topPair
-            if (prevMe != null && prevEnemy != null) {
-                val stayDist = hypot(a.point.x - prevMe!!.point.x, a.point.y - prevMe!!.point.y) +
-                    hypot(b.point.x - prevEnemy!!.point.x, b.point.y - prevEnemy!!.point.y)
-                val swapDist = hypot(b.point.x - prevMe!!.point.x, b.point.y - prevMe!!.point.y) +
-                    hypot(a.point.x - prevEnemy!!.point.x, a.point.y - prevEnemy!!.point.y)
-                if (swapDist + 0.04f < stayDist) b to a else a to b
-            } else {
-                if (state.mySideRight) {
-                    if (a.point.x >= b.point.x) a to b else b to a
-                } else {
-                    if (a.point.x <= b.point.x) a to b else b to a
-                }
+            val leftCand = if (a.point.x <= b.point.x) a else b
+            val rightCand = if (a.point.x <= b.point.x) b else a
+            myColor = if (state.startSideRight) rightCand.rgb else leftCand.rgb
+            enemyColor = if (state.startSideRight) leftCand.rgb else rightCand.rgb
+            LiveArenaState.update {
+                it.copy(myLockedColor = myColor, enemyLockedColor = enemyColor)
             }
+            state = LiveArenaState.status.value
+            myWeaponVotes.reset()
+            enemyWeaponVotes.reset()
         }
 
-        val autoMyWeapon = WeaponRecognizer.identifyNearCharacter(this, bitmap, me?.point, me?.rgb)
-        val autoEnemyWeapon = WeaponRecognizer.identifyNearCharacter(this, bitmap, enemy?.point, enemy?.rgb)
+        // 2) Throughout combat: identify player vs enemy by LOCKED BODY COLOR (independent of left/right!)
+        val (me, enemy) = when {
+            topPair != null && myColor != null && enemyColor != null -> {
+                val (a, b) = topPair
+                val costAB = rgbDist(a.rgb, myColor) + rgbDist(b.rgb, enemyColor)
+                val costBA = rgbDist(b.rgb, myColor) + rgbDist(a.rgb, enemyColor)
+
+                // Add gentle motion tie-breaker only if both colors are nearly identical
+                val motionBias = if (prevMe != null && prevEnemy != null && abs(costAB - costBA) < 40) {
+                    val stayDist = hypot(a.point.x - prevMe!!.point.x, a.point.y - prevMe!!.point.y) +
+                        hypot(b.point.x - prevEnemy!!.point.x, b.point.y - prevEnemy!!.point.y)
+                    val swapDist = hypot(b.point.x - prevMe!!.point.x, b.point.y - prevMe!!.point.y) +
+                        hypot(a.point.x - prevEnemy!!.point.x, a.point.y - prevEnemy!!.point.y)
+                    if (swapDist + 0.04f < stayDist) 60 else -60
+                } else 0
+
+                if (costBA + motionBias < costAB) b to a else a to b
+            }
+            // If only 1 stickman is visible, still identify who it is by locked color!
+            cands.isNotEmpty() && myColor != null && enemyColor != null -> {
+                val best = cands.first()
+                if (rgbDist(best.rgb, myColor) <= rgbDist(best.rgb, enemyColor)) best to null else null to best
+            }
+            else -> null to null
+        }
+
+        val rawMyWeapon = WeaponRecognizer.identifyNearCharacter(this, bitmap, me?.point, myColor ?: me?.rgb)
+        val rawEnemyWeapon = WeaponRecognizer.identifyNearCharacter(this, bitmap, enemy?.point, enemyColor ?: enemy?.rgb)
+        val autoMyWeapon = myWeaponVotes.update(rawMyWeapon)
+        val autoEnemyWeapon = enemyWeaponVotes.update(rawEnemyWeapon)
+
         val myWeapon = weapons.find { it.id == state.myWeaponId } ?: autoMyWeapon?.weapon
         val enemyWeapon = weapons.find { it.id == state.enemyWeaponId } ?: autoEnemyWeapon?.weapon
 
@@ -276,10 +348,18 @@ class LiveCaptureService : Service() {
                 myPos = me?.point,
                 enemyPos = enemy?.point,
                 myDetectedWeapon = autoMyWeapon?.weapon?.nameKo,
+                myWeaponClass = autoMyWeapon?.shapeClass,
+                myWeaponTop3 = autoMyWeapon?.topCandidates?.joinToString(" · ") { (w, c) -> "${w.nameKo} ${(c * 100).toInt()}%" },
                 enemyDetectedWeapon = autoEnemyWeapon?.weapon?.nameKo,
+                enemyWeaponClass = autoEnemyWeapon?.shapeClass,
+                enemyWeaponTop3 = autoEnemyWeapon?.topCandidates?.joinToString(" · ") { (w, c) -> "${w.nameKo} ${(c * 100).toInt()}%" },
                 decision = decision,
                 latencyMs = latency,
-                statusNote = if (me != null && enemy != null) "스틱맨 2명 실시간 추적 중 (${latency}ms)" else "스틱맨 후보 탐색 중 (${latency}ms)"
+                statusNote = when {
+                    me != null && enemy != null && myColor != null -> "색깔 잠금 추적 중 (${latency}ms)"
+                    me != null || enemy != null -> "1명만 화면에 보임 · 색깔로 구분 중 (${latency}ms)"
+                    else -> "스틱맨 탐색 중 (${latency}ms)"
+                }
             )
         }
 
@@ -298,6 +378,13 @@ class LiveCaptureService : Service() {
                 attackDirectionY = if (shouldAttack) dy else null
             )
         }
+    }
+
+    private fun rgbDist(a: Int, b: Int): Int {
+        val dr = abs(((a shr 16) and 255) - ((b shr 16) and 255))
+        val dg = abs(((a shr 8) and 255) - ((b shr 8) and 255))
+        val db = abs((a and 255) - (b and 255))
+        return dr + dg + db
     }
 
     private fun pickTwoStickmen(cands: List<StickmanCandidate>): Pair<StickmanCandidate, StickmanCandidate>? {
@@ -320,6 +407,8 @@ class LiveCaptureService : Service() {
         workerHandler = null
         prevMe = null
         prevEnemy = null
+        myWeaponVotes.reset()
+        enemyWeaponVotes.reset()
     }
 
     override fun onDestroy() {
