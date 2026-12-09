@@ -8,7 +8,8 @@ import android.graphics.Point
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
-import android.view.WindowInsets
+import android.graphics.Canvas
+import android.graphics.Rect
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
@@ -48,9 +49,11 @@ class GameInputTest {
         val activity=ins.startActivitySync(Intent(ctx,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         val events=java.util.Collections.synchronizedList(mutableListOf<E>())
         try {
+            val scene=scene()
             ins.runOnMainSync {
-                activity.window.insetsController?.hide(WindowInsets.Type.systemBars())
-                activity.setContentView(View(activity).apply {setOnTouchListener { _,e ->
+                activity.setContentView(object: View(activity) {
+                    override fun onDraw(c:Canvas){super.onDraw(c);c.drawBitmap(scene,null,Rect(0,0,width,height),null)}
+                }.apply {setOnTouchListener { _,e ->
                     events.add(E(e.actionMasked,e.rawX,e.rawY,e.eventTime));true
                 }})
             }
@@ -74,7 +77,8 @@ class GameInputTest {
             }
             val e=synchronized(events){events.toList()}
             val downs=e.withIndex().filter {it.value.a==MotionEvent.ACTION_DOWN}
-            assertTrue("No DOWN on selected centre (count=${e.size})", downs.any {hypot(it.value.x-x,it.value.y-y)<6})
+            val focus=android.os.ParcelFileDescriptor.AutoCloseInputStream(ui.executeShellCommand("dumpsys window | grep mCurrentFocus")).bufferedReader().use {it.readText()}.trim()
+            assertTrue("No DOWN (count=${e.size}, screen=$size, $focus, ${TouchBridge.notice.value}, auto=${LiveArenaState.status.value.autoTouchEnabled})", downs.any {hypot(it.value.x-x,it.value.y-y)<6})
             assertTrue("No directional drag",e.any {it.a==MotionEvent.ACTION_MOVE && it.x>x+r*.55f})
             val tap=downs.any { (i,down) ->
                 val contact=e.drop(i+1).takeWhile {it.a!=MotionEvent.ACTION_DOWN}
