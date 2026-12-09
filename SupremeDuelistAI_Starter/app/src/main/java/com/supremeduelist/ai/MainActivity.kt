@@ -41,8 +41,19 @@ private fun MotionLabApp() {
     var uriState by remember { mutableStateOf<Uri?>(null) }
     var result by remember { mutableStateOf<AnalysisResult?>(null) }
     var loading by remember { mutableStateOf(false) }
+    var fps by remember { mutableIntStateOf(5) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+    fun analyze(startMs: Long = 0L, rate: Int = fps) {
+        val selected = uriState ?: return
+        loading = true; error = null; result = null
+        scope.launch {
+            try { result = analyzeRecordedVideo(context, selected, rate, startMs) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { error = "분석 실패: " + (e.message ?: "알 수 없는 오류") }
+            finally { loading = false }
+        }
+    }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             loading = true; error = null; result = null; uriState = uri
@@ -59,7 +70,7 @@ private fun MotionLabApp() {
             OutlinedButton(onClick = { catalogOpen = true }) { Text("무기 도감 열기") }
             if (catalogOpen) WeaponCatalog { catalogOpen = false }
             Text("Motion Lab", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-            Text("V0.5 · 가림 대응과 프레임 검토", color = Color(0xFFB8C2D2))
+            Text("V0.6 · 색을 지정하지 않는 캐릭터 추적", color = Color(0xFFB8C2D2))
             Panel("01  영상 불러오기", "게임이 끝난 뒤 저장한 녹화 영상을 선택하세요.") {
                 Button(onClick = { picker.launch(arrayOf("video/*")) }, modifier = Modifier.fillMaxWidth(), enabled = !loading) { Text("기기에서 영상 선택") }
                 if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
@@ -69,15 +80,13 @@ private fun MotionLabApp() {
                 Panel("02  선택한 영상", info.name) {
                     Text("길이: " + info.duration + "   해상도: " + info.resolution, color = Color(0xFFB8C2D2))
                     info.preview?.let { Image(it.asImageBitmap(), "영상 첫 프레임", Modifier.fillMaxWidth().heightIn(max = 210.dp)) }
-                    Button(onClick = {
-                        val selected = uriState ?: return@Button
-                        loading = true; error = null
-                        scope.launch {
-                            try { result = analyzeRecordedVideo(context, selected) }
-                            catch (e: Exception) { error = "분석 실패: " + (e.message ?: "알 수 없는 오류") }
-                            finally { loading = false }
+                    Text("초당 분석 프레임 수")
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(1, 5, 10).forEach { rate ->
+                            FilterChip(fps == rate, { fps = rate }, { Text("${rate}장") }, enabled = !loading)
                         }
-                    }, modifier = Modifier.fillMaxWidth(), enabled = !loading) {
+                    }
+                    Button(onClick = { analyze() }, modifier = Modifier.fillMaxWidth(), enabled = !loading) {
                         Text(if (loading) "프레임 분석 중..." else "프레임 추출 및 캐릭터 탐지 시작")
                     }
                 }
@@ -85,8 +94,8 @@ private fun MotionLabApp() {
             result?.let { data ->
                 val selected = uriState
                 if (selected != null) key(selected, data) {
-                    Panel("03  프레임 검토", "약 1초 간격으로 최대 처음 3분을 분석해요.") {
-                        MotionReview(data.frames, selected)
+                    Panel("03  프레임 검토", "초당 ${1000 / data.intervalMs}장 · 추출·분석 ${"%.1f".format(data.elapsedMs / 1000.0)}초${if (data.truncated) " · 처음 60초만 분석했어요." else ""}") {
+                        MotionReview(data.frames, selected, data.intervalMs) { analyze(it, (1000 / data.intervalMs).toInt()) }
                     }
                 }
             }

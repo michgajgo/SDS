@@ -4,201 +4,156 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.os.SystemClock
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlin.math.abs
 import kotlin.math.hypot
-import kotlin.math.max
-import kotlin.math.min
 
 data class CharacterPoint(val x: Float, val y: Float)
-data class AnalyzedFrame(val timeMs: Long, val bitmap: Bitmap, val cyan: CharacterPoint?, val yellow: CharacterPoint?,
-    val cyanEstimate: CharacterPoint? = null, val yellowEstimate: CharacterPoint? = null)
-data class AnalysisResult(val frames: List<AnalyzedFrame>)
+data class AnalyzedFrame(val timeMs: Long, val bitmap: Bitmap, val first: CharacterPoint?, val second: CharacterPoint?,
+    val firstEstimate: CharacterPoint? = null, val secondEstimate: CharacterPoint? = null,
+    val firstColor: Int? = null, val secondColor: Int? = null)
+data class AnalysisResult(val frames: List<AnalyzedFrame>, val intervalMs: Long, val elapsedMs: Long, val truncated: Boolean)
 
-private data class BlobCandidate(
-    val point: CharacterPoint,
-    val pixelCount: Int,
-    val width: Int,
-    val height: Int
-)
-
-suspend fun analyzeRecordedVideo(context: Context, uri: Uri): AnalysisResult = withContext(Dispatchers.IO) {
+suspend fun analyzeRecordedVideo(context: Context, uri: Uri, fps: Int, startMs: Long = 0): AnalysisResult = withContext(Dispatchers.IO) {
+    require(fps in listOf(1, 5, 10))
+    val started = SystemClock.elapsedRealtime()
+    val interval = 1000L / fps
     val retriever = MediaMetadataRetriever()
     try {
         retriever.setDataSource(context, uri)
         val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-        require(duration > 0L) { "영상 길이를 확인할 수 없습니다." }
-        val count = min(180L, (duration - 1L) / 1000L + 1L).toInt()
-        val results = ArrayList<AnalyzedFrame>(count)
-        var previousCyan: CharacterPoint? = null
-        var previousYellow: CharacterPoint? = null
-
-        for (i in 0 until count) {
-            val time = min(i * 1000L, duration)
-            val raw = retriever.getFrameAtTime(time * 1000L, MediaMetadataRetriever.OPTION_CLOSEST) ?: continue
-            val scale = min(1f, 480f / raw.width.toFloat())
-            val sample = if (scale < 1f) {
-                Bitmap.createScaledBitmap(raw, (raw.width * scale).toInt().coerceAtLeast(1), (raw.height * scale).toInt().coerceAtLeast(1), true)
-            } else raw
+        require(duration > 0L) { "영상 길이를 확인할 수 없어요." }
+        val begin = startMs.coerceIn(0, duration - 1)
+        val end = minOf(duration, begin + 60_000L)
+        val tracker = AdaptiveTracker()
+        val frames = ArrayList<AnalyzedFrame>()
+        for (time in begin until end step interval) {
+            ensureActive()
+            val raw = retriever.getFrameAtTime(time * 1000, MediaMetadataRetriever.OPTION_CLOSEST) ?: continue
+            val scale = minOf(1f, 384f / maxOf(raw.width, raw.height))
+            val sample = if (scale < 1f) Bitmap.createScaledBitmap(raw, (raw.width * scale).toInt().coerceAtLeast(1),
+                (raw.height * scale).toInt().coerceAtLeast(1), true) else raw
+            val (a, b) = tracker.update(findCandidates(sample), time)
+            val thumbScale = minOf(1f, 240f / maxOf(sample.width, sample.height))
+            val thumb = if (thumbScale < 1f) Bitmap.createScaledBitmap(sample, (sample.width * thumbScale).toInt().coerceAtLeast(1),
+                (sample.height * thumbScale).toInt().coerceAtLeast(1), true) else sample
             if (sample !== raw) raw.recycle()
-
-            val cyan = detectCharacter(sample, true, previousCyan)
-            val yellow = detectCharacter(sample, false, previousYellow)
-            previousCyan = cyan
-            previousYellow = yellow
-            results.add(AnalyzedFrame(time, sample, cyan, yellow))
+            if (thumb !== sample) sample.recycle()
+            frames.add(AnalyzedFrame(time, thumb, a?.point, b?.point, firstColor = a?.rgb, secondColor = b?.rgb))
         }
-        AnalysisResult(results.mapIndexed { index, frame ->
-            fun estimate(cyan: Boolean): CharacterPoint? {
-                fun point(f: AnalyzedFrame) = if (cyan) f.cyan else f.yellow
+        val reviewed = frames.mapIndexed { i, frame ->
+            fun estimate(first: Boolean): CharacterPoint? {
+                fun point(f: AnalyzedFrame) = if (first) f.first else f.second
                 if (point(frame) != null) return null
-                val before = results.getOrNull(index - 1) ?: return null
-                val after = results.getOrNull(index + 1) ?: return null
-                if (after.timeMs - before.timeMs != 2000L) return null
-                val a = point(before) ?: return null
-                val b = point(after) ?: return null
-                if (hypot(a.x - b.x, a.y - b.y) > 0.20f) return null
+                val left = frames.getOrNull(i - 1) ?: return null
+                val right = frames.getOrNull(i + 1) ?: return null
+                if (right.timeMs - left.timeMs != interval * 2) return null
+                val a = point(left) ?: return null
+                val b = point(right) ?: return null
+                if (dist(a, b) > minOf(0.18f, 0.04f + interval / 2600f)) return null
                 return CharacterPoint((a.x + b.x) / 2, (a.y + b.y) / 2)
             }
-            frame.copy(cyanEstimate = estimate(true), yellowEstimate = estimate(false))
-        })
-    } finally {
-        retriever.release()
-    }
+            frame.copy(firstEstimate = estimate(true), secondEstimate = estimate(false))
+        }
+        AnalysisResult(reviewed, interval, SystemClock.elapsedRealtime() - started, duration > end)
+    } finally { retriever.release() }
 }
 
-/**
- * Finds color-connected components, rejects compact control-like shapes,
- * and prefers a plausible stick-figure-shaped region. When a previous point exists,
- * nearby candidates receive a continuity bonus to reduce sudden jumps to HUD elements.
- */
-private fun detectCharacter(bitmap: Bitmap, cyan: Boolean, previous: CharacterPoint?): CharacterPoint? {
-    val w = bitmap.width
-    val h = bitmap.height
-    if (w < 2 || h < 2) return null
+private data class Candidate(val point: CharacterPoint, val rgb: Int, val quality: Float)
+private fun dist(a: CharacterPoint, b: CharacterPoint) = hypot(a.x - b.x, a.y - b.y)
+private fun channel(rgb: Int, shift: Int) = (rgb shr shift) and 255
+private fun difference(a: Int, b: Int) = maxOf(abs(channel(a, 16) - channel(b, 16)), abs(channel(a, 8) - channel(b, 8)), abs(channel(a, 0) - channel(b, 0)))
+private fun lightness(rgb: Int) = (channel(rgb, 16) * 3 + channel(rgb, 8) * 6 + channel(rgb, 0)) / 10
 
+// Segment similarly colored regions without assuming any player palette. Outline contrast and
+// elongated or branching shapes rank above solid scenery, buttons and isolated projectiles.
+private fun findCandidates(bitmap: Bitmap): List<Candidate> {
+    val w = bitmap.width; val h = bitmap.height
     val pixels = IntArray(w * h)
     bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
     val seen = BooleanArray(pixels.size)
     val queue = IntArray(pixels.size)
-    val candidates = ArrayList<BlobCandidate>()
-
-    val left = 0
-    val right = w
-    val top = 0
-    val bottom = h
-
-    fun matches(color: Int): Boolean {
-        val r = (color shr 16) and 255
-        val g = (color shr 8) and 255
-        val b = color and 255
-        return if (cyan) {
-            r < 125 && g > 140 && b > 145 && g - r > 65 && b - r > 60 && b - g < 58
-        } else {
-            r > 175 && g > 140 && b < 145 && r - b > 55
-        }
-    }
-
-    for (y in top until bottom) {
-        for (x in left until right) {
-            val start = y * w + x
-            if (seen[start] || !matches(pixels[start])) continue
-
-            var head = 0
-            var tail = 0
-            queue[tail++] = start
-            seen[start] = true
-
-            var count = 0
-            var sumX = 0L
-            var sumY = 0L
-            var minX = x
-            var maxX = x
-            var minY = y
-            var maxY = y
-
-            while (head < tail) {
-                val index = queue[head++]
-                val px = index % w
-                val py = index / w
-                count++
-                sumX += px
-                sumY += py
-                minX = min(minX, px)
-                maxX = max(maxX, px)
-                minY = min(minY, py)
-                maxY = max(maxY, py)
-
-                if (px > left) {
-                    val n = index - 1
-                    if (!seen[n] && matches(pixels[n])) { seen[n] = true; queue[tail++] = n }
-                }
-                if (px + 1 < right) {
-                    val n = index + 1
-                    if (!seen[n] && matches(pixels[n])) { seen[n] = true; queue[tail++] = n }
-                }
-                if (py > top) {
-                    val n = index - w
-                    if (!seen[n] && matches(pixels[n])) { seen[n] = true; queue[tail++] = n }
-                }
-                if (py + 1 < bottom) {
-                    val n = index + w
-                    if (!seen[n] && matches(pixels[n])) { seen[n] = true; queue[tail++] = n }
-                }
-            }
-
-            val boxW = maxX - minX + 1
-            val boxH = maxY - minY + 1
-            val centerX = sumX.toFloat() / count / w
-            val centerY = sumY.toFloat() / count / h
-
-            val aspect = boxW.toFloat() / boxH.toFloat()
-            val density = count.toFloat() / (boxW * boxH)
-            val controlLike = cyan && centerX > 0.77f && centerY > 0.67f &&
-                aspect in 0.76f..1.28f && density > 0.60f && boxH > h * 0.055f
-            if (!controlLike && count >= 4 && boxH <= h * 0.72f && boxW <= w * 0.42f) {
-                candidates.add(
-                    BlobCandidate(
-                        CharacterPoint(centerX.coerceIn(0f, 1f), centerY.coerceIn(0f, 1f)),
-                        count,
-                        boxW,
-                        boxH
-                    )
-                )
+    val found = ArrayList<Candidate>()
+    for (start in pixels.indices) {
+        if (seen[start]) continue
+        val seed = pixels[start]
+        val lum = lightness(seed)
+        var head = 0; var tail = 1; queue[0] = start; seen[start] = true
+        var x0 = w; var x1 = 0; var y0 = h; var y1 = 0
+        var sx = 0; var sy = 0; var sr = 0; var sg = 0; var sb = 0
+        var edge = 0; var outline = 0
+        fun visit(n: Int) {
+            val pixel = pixels[n]
+            if (difference(seed, pixel) <= 34) {
+                if (!seen[n]) { seen[n] = true; queue[tail++] = n }
+            } else {
+                edge++
+                if (if (lum >= 60) lightness(pixel) < lum * 0.66f else lightness(pixel) - lum > 48) outline++
             }
         }
+        while (head < tail) {
+            val i = queue[head++]; val x = i % w; val y = i / w
+            x0 = minOf(x0, x); x1 = maxOf(x1, x); y0 = minOf(y0, y); y1 = maxOf(y1, y)
+            sx += x; sy += y; sr += channel(pixels[i], 16); sg += channel(pixels[i], 8); sb += channel(pixels[i], 0)
+            if (x > 0) visit(i - 1); if (x < w - 1) visit(i + 1)
+            if (y > 0) visit(i - w); if (y < h - 1) visit(i + w)
+        }
+        val bw = x1 - x0 + 1; val bh = y1 - y0 + 1
+        val outlineRatio = outline.toFloat() / edge.coerceAtLeast(1)
+        if (tail < 8 || bw < 2 || bh < 5 || bw > w * .40f || bh > h * .70f || outlineRatio < .16f) continue
+        val density = tail.toFloat() / (bw * bh)
+        val ratio = bw.toFloat() / bh
+        if (ratio !in .09f..2.05f || density > .92f) continue
+        val p = CharacterPoint(sx.toFloat() / tail / w, sy.toFloat() / tail / h)
+        if (p.x > .76f && p.y > .67f && ratio in .76f..1.30f && density > .62f && bh > h * .055f) continue
+        val color = (sr / tail shl 16) or (sg / tail shl 8) or (sb / tail)
+        val quality = outlineRatio * 1.6f + (1 - density) * .35f + minOf(bh / (h * .16f), 1f) + minOf(tail / 38f, 1f)
+        found.add(Candidate(p, color, quality))
     }
+    return found.sortedByDescending { it.quality }.take(28)
+}
 
-    if (candidates.isEmpty()) return null
+private class AdaptiveTracker {
+    private data class Track(val last: Candidate, val time: Long)
+    private var first: Track? = null
+    private var second: Track? = null
 
-    fun score(candidate: BlobCandidate): Float {
-        val sizeScore = candidate.pixelCount.toFloat()
-        val aspect = candidate.width.toFloat() / candidate.height
-        val shapePenalty = if (aspect > 1.25f) (aspect - 1.25f) * 24f else 0f
-        val continuityBonus = previous?.let {
-            val dx = candidate.point.x - it.x
-            val dy = candidate.point.y - it.y
-            val distance = kotlin.math.sqrt(dx * dx + dy * dy)
-            // Only a modest bonus: the tracker can recover if a character moves quickly.
-            max(0f, 1f - distance / 0.35f) * sizeScore * 0.35f
-        } ?: 0f
-        return sizeScore + continuityBonus - shapePenalty
+    fun update(candidates: List<Candidate>, time: Long): Pair<Candidate?, Candidate?> {
+        val a = first; val b = second
+        if (a == null || b == null) {
+            val seedA = candidates.firstOrNull { it.quality >= 2.2f } ?: return null to null
+            val seedB = candidates.firstOrNull { it.quality >= 2.2f && dist(it.point, seedA.point) > .13f } ?: return null to null
+            val pair = if (seedA.point.x < seedB.point.x) seedA to seedB else seedB to seedA
+            first = Track(pair.first, time); second = Track(pair.second, time)
+            return pair
+        }
+        fun score(track: Track, candidate: Candidate?): Float {
+            if (candidate == null) return 0f
+            val age = time - track.time
+            val d = dist(track.last.point, candidate.point)
+            val colorDistance = difference(track.last.rgb, candidate.rgb) / 255f
+            val reach = minOf(.39f, .055f + age / 3800f)
+            if (d > reach && (age < 900 || colorDistance > .15f)) return -100f
+            if (age > 1600 && colorDistance > .23f) return -100f
+            return candidate.quality * .46f + 1.05f - d / reach - colorDistance * 2.5f
+        }
+        val options = listOf(null) + candidates
+        val scoresA = options.map { score(a, it) }; val scoresB = options.map { score(b, it) }
+        val pairs = options.indices.flatMap { i -> options.indices.mapNotNull { j ->
+            val x = options[i]; val y = options[j]
+            if (x != null && y != null && (i == j || dist(x.point, y.point) < .037f)) null
+            else Triple(i, j, scoresA[i] + scoresB[j])
+        } }
+        val best = pairs.maxBy { it.third }
+        // If a different identity assignment is nearly as plausible, leave that track unobserved.
+        fun near(other: Candidate?, here: Candidate?): Boolean = if (other == null || here == null) other == here else dist(other.point, here.point) <= .035f
+        val nextA = options[best.first]?.takeUnless { current -> pairs.any { it.third >= best.third - .16f && !near(options[it.first], current) } }
+        val nextB = options[best.second]?.takeUnless { current -> pairs.any { it.third >= best.third - .16f && !near(options[it.second], current) } }
+        if (nextA != null) first = Track(nextA, time)
+        if (nextB != null) second = Track(nextB, time)
+        return nextA to nextB
     }
-
-    val strong = candidates.filter { it.pixelCount >= 13 && it.height >= 6 && it.width >= 2 &&
-        (it.width.toFloat() / it.height) in 0.08f..1.75f }
-    val nearby = if (previous == null) emptyList() else candidates.filter {
-        hypot(it.point.x - previous.x, it.point.y - previous.y) <= 0.19f
-    }.sortedByDescending { it.pixelCount }.take(64)
-    val grouped = if (previous == null) emptyList() else nearby.mapNotNull { seed ->
-        if (hypot(seed.point.x - previous.x, seed.point.y - previous.y) > 0.17f) return@mapNotNull null
-        val parts = nearby.filter { hypot(seed.point.x - it.point.x, seed.point.y - it.point.y) <= 0.035f }
-        val total = parts.sumOf { it.pixelCount }
-        val height = ((parts.maxOf { it.point.y } - parts.minOf { it.point.y }) * h).toInt() + seed.height
-        if (parts.size < 2 || total < 14 || height < 7) return@mapNotNull null
-        val x = parts.sumOf { (it.point.x * it.pixelCount).toDouble() }.toFloat() / total
-        val y = parts.sumOf { (it.point.y * it.pixelCount).toDouble() }.toFloat() / total
-        BlobCandidate(CharacterPoint(x, y), total, seed.width, height)
-    }
-    return (strong + grouped).maxByOrNull(::score)?.point
 }
