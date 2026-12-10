@@ -18,6 +18,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      SDS_KEYSTORE_PASSWORD: ${{ secrets.SDS_KEYSTORE_PASSWORD }}
     timeout-minutes: 30
     steps:
       - name: Check out source
@@ -35,6 +37,14 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '9.6.0'
+      - name: Load the stable signing key
+        env:
+          KEY_B64: ${{ secrets.SDS_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEY_B64" ]; then
+            printf %s "$KEY_B64" | base64 -d > "$RUNNER_TEMP/sds.p12"
+            echo "SDS_KEYSTORE=$RUNNER_TEMP/sds.p12" >> "$GITHUB_ENV"
+          fi
       - name: Build debug APK
         run: gradle -p SupremeDuelistAI_Starter :app:testDebugUnitTest :app:assembleDebug --stacktrace
       - name: Upload APK

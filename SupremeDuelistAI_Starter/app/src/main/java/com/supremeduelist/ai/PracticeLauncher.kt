@@ -77,7 +77,7 @@ internal fun LivePracticeSection() {
 
     Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF1A202B)), shape = RoundedCornerShape(22.dp)) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text("실시간 AI 자율 연습실 · V1.5 베타 6", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            Text("실시간 AI 자율 연습실 · V1.5 베타 7", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             Text("조종할 쪽을 선택하세요. 게임 화면에서 조이스틱을 찾으면 중심을 누르고 방향을 밀어요.",color=Color.White)
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                 for(right in listOf(false,true)) FilterChip(selected=padRight==right,onClick={
@@ -205,7 +205,7 @@ internal fun LivePracticeSection() {
                     Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("AI 터치 연결", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                         Text(
-                            "접근성 설정에서 설치된 앱 → Supreme Duelist AI를 켜 주세요. 기기가 권한을 제한하면 자동 터치는 사용할 수 없어요. 영상 분석과 도감은 그대로 이용할 수 있어요.",
+                            "접근성 설정에서 설치된 앱 → Supreme Duelist AI를 켜 주세요. 기기가 권한을 제한하면 자동 터치는 사용할 수 없어요. 영상 분석과 도감은 그대로 이용할 수 있어요.\n갤럭시에서 켜기가 막히면: 앱 정보 열기 → 오른쪽 위 ⋮ → 제한된 설정 허용 후 다시 켜 주세요.",
                             color = Color(0xFFE6C8C5),
                             fontSize = 12.sp
                         )
@@ -215,6 +215,12 @@ internal fun LivePracticeSection() {
                                 modifier = Modifier.weight(1f)
                             ) {
                                 Text("접근성 설정 열기", fontSize = 12.sp)
+                            }
+                            OutlinedButton(
+                                onClick = { context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", context.packageName, null))) },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("앱 정보 열기", fontSize = 12.sp)
                             }
                         }
                     }

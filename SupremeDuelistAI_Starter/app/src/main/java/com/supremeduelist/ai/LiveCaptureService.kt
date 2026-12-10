@@ -221,7 +221,10 @@ class LiveCaptureService : Service() {
 
         val dm = resources.displayMetrics
         val (screenW,screenH)=controlDisplaySize()
-        val (capW, capH) = analysisSize(screenW,screenH)
+        // A square buffer holds the mirrored display in either orientation. Resizing the virtual
+        // display after the game turns sideways left the picture in the old upright layout, and
+        // Android 14+ does not let a granted projection create a second display.
+        val side=mirrorSide(screenW,screenH)
 
         val thread = HandlerThread("sds-live-vision").apply { start() }
         val handler = Handler(thread.looper)
@@ -229,46 +232,25 @@ class LiveCaptureService : Service() {
         workerHandler = handler
 
         proj.registerCallback(object : MediaProjection.Callback() {
-            override fun onCapturedContentResize(width: Int, height: Int) {
-                if (projection === proj) resizeCapture(width, height)
-            }
             override fun onStop() {
                 if(projection===proj){stopCapture();stopSelf()}
             }
         }, handler)
 
-        val reader = captureReader(capW, capH, handler)
+        val reader = captureReader(side, handler)
         imageReader = reader
-        virtualDisplay = proj.createVirtualDisplay("sds-live-display", capW, capH, dm.densityDpi,
+        virtualDisplay = proj.createVirtualDisplay("sds-live-display", side, side, dm.densityDpi,
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.surface, null, handler)
         LiveArenaState.update { it.copy(running = true, statusNote = "경기 시작 전 색깔 확인 중") }
     }
 
-    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
-        super.onConfigurationChanged(newConfig)
-        if (Build.VERSION.SDK_INT < 34) workerHandler?.post {
-            val (w,h)=controlDisplaySize();resizeCapture(w,h)
-        }
-    }
-
-    private fun resizeCapture(width: Int, height: Int) {
-        val display = virtualDisplay ?: return
-        val handler = workerHandler ?: return
-        if (width < 1 || height < 1) return
-        val (w,h) = analysisSize(width,height)
-        val old = imageReader ?: return
-        if (w == old.width && h == old.height) return
-        val next = captureReader(w,h,handler)
-        imageReader = next
-        display.resize(w,h,resources.displayMetrics.densityDpi)
-        display.surface = next.surface
-        old.close()
-    }
-
-    private fun captureReader(capW: Int, capH: Int, handler: Handler): ImageReader {
-        val reader = ImageReader.newInstance(capW, capH, PixelFormat.RGBA_8888, 2)
-        val frame=Bitmap.createBitmap(capW,capH,Bitmap.Config.ARGB_8888)
-        val packed=ByteBuffer.allocateDirect(capW*capH*4)
+    private fun captureReader(side: Int, handler: Handler): ImageReader {
+        val reader = ImageReader.newInstance(side, side, PixelFormat.RGBA_8888, 2)
+        val square=Bitmap.createBitmap(side,side,Bitmap.Config.ARGB_8888)
+        val packed=ByteBuffer.allocateDirect(side*side*4)
+        val all=IntArray(side*side)
+        var content:Bitmap?=null
+        var stale=0
         reader.setOnImageAvailableListener({ r ->
             if (r !== imageReader) return@setOnImageAvailableListener
             val img = r.acquireLatestImage() ?: return@setOnImageAvailableListener
@@ -278,9 +260,28 @@ class LiveCaptureService : Service() {
                 lastAnalyzedAt = now
 
                 val plane = img.planes[0]
-                val bytes=packRgba(plane.buffer,capW,capH,plane.rowStride,plane.pixelStride,packed)
+                val bytes=packRgba(plane.buffer,side,side,plane.rowStride,plane.pixelStride,packed)
                     ?: return@setOnImageAvailableListener
-                frame.copyPixelsFromBuffer(bytes)
+                square.copyPixelsFromBuffer(bytes)
+                square.getPixels(all,0,side,0,0,side,side)
+                val (dw,dh)=controlDisplaySize()
+                val box=mirroredContent(all,side,dw,dh)
+                if(box==null){
+                    // The display just turned and the mirror is still in the previous layout.
+                    if(++stale==2){
+                        if(LiveArenaState.status.value.autoTouchEnabled)TouchBridge.instance?.stopStickmanInput()
+                        detector.clear();jumpHold.reset()
+                        LiveArenaState.update {it.copy(myPos=null,enemyPos=null,decision=null,padStatus="화면 방향이 바뀌어 공유 화면을 맞추는 중",statusNote="화면 회전 맞추는 중 · 입력 대기")}
+                    }
+                    return@setOnImageAvailableListener
+                }
+                stale=0
+                val (x,y,w,h)=box
+                val old=content
+                val frame=if(old!=null && old.width==w && old.height==h) old else {
+                    old?.recycle();Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888).also {content=it}
+                }
+                frame.setPixels(all,y*side+x,side,0,0,w,h)
                 processLiveFrame(frame, now)
             } finally {
                 img.close()
