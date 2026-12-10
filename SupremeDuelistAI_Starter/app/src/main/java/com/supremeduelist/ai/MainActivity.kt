@@ -24,73 +24,133 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
-    override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); setContent { MotionLabApp() } }
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContent { MotionLabApp() }
+    }
 }
+
 private data class VideoInfo(val name: String, val duration: String, val resolution: String, val preview: Bitmap?)
 
 @Composable
 private fun MotionLabApp() {
     var catalogOpen by remember { mutableStateOf(false) }
     val context = LocalContext.current
+
     var video by remember { mutableStateOf<VideoInfo?>(null) }
     var uriState by remember { mutableStateOf<Uri?>(null) }
     var result by remember { mutableStateOf<AnalysisResult?>(null) }
     var loading by remember { mutableStateOf(false) }
+    var fps by remember { mutableIntStateOf(5) }
     var error by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
+
+    fun analyze(startMs: Long = 0L, rate: Int = fps) {
+        val selected = uriState ?: return
+        loading = true; error = null; result = null
+        scope.launch {
+            try {
+                result = analyzeRecordedVideo(context, selected, rate, startMs)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = "분석 실패: " + (e.message ?: "알 수 없는 오류")
+            } finally {
+                loading = false
+            }
+        }
+    }
+
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             loading = true; error = null; result = null; uriState = uri
             scope.launch {
-                try { video = withContext(Dispatchers.IO) { loadVideoInfo(context, uri) } }
-                catch (e: Exception) { error = "영상을 읽지 못했습니다. 다른 파일로 다시 시도해 주세요." }
-                finally { loading = false }
+                try {
+                    video = withContext(Dispatchers.IO) { loadVideoInfo(context, uri) }
+                } catch (e: Exception) {
+                    error = "영상을 읽지 못했습니다. 다른 파일로 다시 시도해 주세요."
+                } finally {
+                    loading = false
+                }
             }
         }
     }
-    MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF9CBFFF), background = Color(0xFF10131A), surface = Color(0xFF1A202B))) {
-        Column(Modifier.fillMaxSize().background(Color(0xFF10131A)).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+
+    MaterialTheme(
+        colorScheme = darkColorScheme(
+            primary = Color(0xFF9CBFFF),
+            background = Color(0xFF10131A),
+            surface = Color(0xFF1A202B)
+        )
+    ) {
+        Column(
+            Modifier
+                .fillMaxSize()
+                .background(Color(0xFF10131A))
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
             Text("SUPREME DUELIST AI", color = Color(0xFF9CBFFF), fontSize = 12.sp, fontWeight = FontWeight.Bold)
-            OutlinedButton(onClick = { catalogOpen = true }) { Text("무기 도감 열기") }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = { catalogOpen = true }) { Text("무기 도감 66종") }
+            }
             if (catalogOpen) WeaponCatalog { catalogOpen = false }
-            Text("Motion Lab", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-            Text("V0.5 · 가림 대응과 프레임 검토", color = Color(0xFFB8C2D2))
-            Panel("01  영상 불러오기", "게임이 끝난 뒤 저장한 녹화 영상을 선택하세요.") {
-                Button(onClick = { picker.launch(arrayOf("video/*")) }, modifier = Modifier.fillMaxWidth(), enabled = !loading) { Text("기기에서 영상 선택") }
+
+            Text("Motion Lab & Tactical AI", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.Bold)
+            Text("스틱맨 윤곽·색상 인식 + 무기 66종 이미지 매칭 + 전술 AI", color = Color(0xFFB8C2D2), fontSize = 13.sp)
+
+            LivePracticeSection()
+
+            Panel("01  녹화 영상 불러오기", "게임이 끝난 뒤 저장한 녹화 영상을 선택하세요.") {
+                Button(onClick = { picker.launch(arrayOf("video/*")) }, modifier = Modifier.fillMaxWidth(), enabled = !loading) {
+                    Text("기기에서 영상 선택")
+                }
                 if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
                 error?.let { Text(it, color = Color(0xFFFFB4AB)) }
             }
+
             video?.let { info ->
                 Panel("02  선택한 영상", info.name) {
-                    Text("길이: " + info.duration + "   해상도: " + info.resolution, color = Color(0xFFB8C2D2))
+                    Text("길이: ${info.duration}   해상도: ${info.resolution}", color = Color(0xFFB8C2D2))
                     info.preview?.let { Image(it.asImageBitmap(), "영상 첫 프레임", Modifier.fillMaxWidth().heightIn(max = 210.dp)) }
-                    Button(onClick = {
-                        val selected = uriState ?: return@Button
-                        loading = true; error = null
-                        scope.launch {
-                            try { result = analyzeRecordedVideo(context, selected) }
-                            catch (e: Exception) { error = "분석 실패: " + (e.message ?: "알 수 없는 오류") }
-                            finally { loading = false }
+                    Text("초당 분석 프레임 수")
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(1, 5, 10).forEach { rate ->
+                            FilterChip(fps == rate, { fps = rate }, { Text("${rate}장") }, enabled = !loading)
                         }
-                    }, modifier = Modifier.fillMaxWidth(), enabled = !loading) {
-                        Text(if (loading) "프레임 분석 중..." else "프레임 추출 및 캐릭터 탐지 시작")
+                    }
+                    Button(onClick = { analyze() }, modifier = Modifier.fillMaxWidth(), enabled = !loading) {
+                        Text(if (loading) "스틱맨 인식 중..." else "스틱맨 추적 및 AI 분석 시작")
                     }
                 }
             }
+
             result?.let { data ->
                 val selected = uriState
                 if (selected != null) key(selected, data) {
-                    Panel("03  프레임 검토", "약 1초 간격으로 최대 처음 3분을 분석해요.") {
-                        MotionReview(data.frames, selected)
+                    Panel(
+                        "03  프레임 검토 & 전술 분석",
+                        "초당 ${1000 / data.intervalMs}장 · 처리 ${"%.1f".format(data.elapsedMs / 1000.0)}초${if (data.truncated) " · 처음 60초만 분석했어요." else ""}"
+                    ) {
+                        MotionReview(data.frames, selected, data.intervalMs) {
+                            analyze(it, (1000 / data.intervalMs).toInt())
+                        }
                     }
                 }
             }
-            Text("현재 버전은 녹화 영상의 사후 분석 전용입니다. 자동 입력 기능은 포함하지 않습니다.", color = Color(0xFF8792A3), fontSize = 11.sp)
+
+            Text(
+                "녹화 영상은 화면 공유 없이 분석해요. 실시간 조종은 터치 접근성을 켜고 화면 공유를 시작할 때만 동작해요.",
+                color = Color(0xFF8792A3),
+                fontSize = 11.sp
+            )
         }
     }
 }
@@ -117,6 +177,8 @@ private fun loadVideoInfo(context: Context, uri: Uri): VideoInfo {
         val height = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 0
         val frame = retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
         val seconds = durationMs / 1000
-        VideoInfo(name, "%d:%02d".format(seconds / 60, seconds % 60), if (width > 0 && height > 0) width.toString() + "×" + height else "정보 없음", frame)
-    } finally { retriever.release() }
+        VideoInfo(name, "%d:%02d".format(seconds / 60, seconds % 60), if (width > 0 && height > 0) "${width}×${height}" else "정보 없음", frame)
+    } finally {
+        retriever.release()
+    }
 }

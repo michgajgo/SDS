@@ -2,6 +2,11 @@ name: Build Android APK
 
 on:
   workflow_dispatch:
+    inputs:
+      device_check:
+        description: Run Android touch and gameplay-frame regressions
+        type: boolean
+        default: false
   push:
     branches: [ main ]
   pull_request:
@@ -13,6 +18,8 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      SDS_KEYSTORE_PASSWORD: ${{ secrets.SDS_KEYSTORE_PASSWORD }}
     timeout-minutes: 30
     steps:
       - name: Check out source
@@ -30,8 +37,16 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '9.6.0'
+      - name: Load the stable signing key
+        env:
+          KEY_B64: ${{ secrets.SDS_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEY_B64" ]; then
+            printf %s "$KEY_B64" | base64 -d > "$RUNNER_TEMP/sds.p12"
+            echo "SDS_KEYSTORE=$RUNNER_TEMP/sds.p12" >> "$GITHUB_ENV"
+          fi
       - name: Build debug APK
-        run: gradle -p SupremeDuelistAI_Starter :app:assembleDebug --stacktrace
+        run: gradle -p SupremeDuelistAI_Starter :app:testDebugUnitTest :app:assembleDebug --stacktrace
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
@@ -39,3 +54,37 @@ jobs:
           path: SupremeDuelistAI_Starter/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
+      - name: Enable KVM for Android checks
+        if: github.event_name == 'workflow_dispatch' && inputs.device_check
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Check real Android gestures and screenshot recognition
+        if: github.event_name == 'workflow_dispatch' && inputs.device_check
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_5
+          disable-animations: true
+          script: |
+            adb shell settings put system accelerometer_rotation 0
+            adb shell settings put system user_rotation 1
+            gradle -p SupremeDuelistAI_Starter :app:connectedDebugAndroidTest || { adb pull /data/local/tmp/sds-arena-frame.png .; adb pull /data/local/tmp/sds-arena-display.png .; adb logcat -d -s AndroidRuntime SDSProof | tail -35; exit 1; }
+            adb pull /data/local/tmp/sds-arena-frame.png .
+            adb logcat -d -s SDSProof:I
+            adb install -r SupremeDuelistAI_Starter/app/build/outputs/apk/debug/app-debug.apk
+            adb shell am start -W -n com.supremeduelist.ai/.MainActivity
+            sleep 2
+            adb exec-out screencap -p > android-preview.png
+      - name: Device test report
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.device_check
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-input-check
+          path: |
+            SupremeDuelistAI_Starter/app/build/outputs/androidTest-results/connected/debug/**/*.xml
+            android-preview.png
+            sds-arena*.png
